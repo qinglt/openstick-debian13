@@ -6,6 +6,11 @@
 
 仓库地址：<https://github.com/qinglt/openstick-debian13>（分支 `master`）。
 
+> **UFI003 通用**：UFI003 与 UFI001C 的分区表、设备树（`msm8916-thwc-ufi001c.dtb`，旧包 dtb model 就是
+> `OpenStick UFI001C`）、WiFi 固件（`wcnss.*` + `WCNSS_qcom_wlan_nv.bin`）经比对完全一致，
+> 本仓库产物同样适用于 UFI003（`board` 仍填 `thwc-ufi001c`）。区别只在基带分区数据：
+> **UFI003 的 `fsc/fsg/modemst1/modemst2` 必须用它自己的备份回写**，不能拿 UFI001C 的顶替。
+
 ## 仓库里有什么
 
 | 文件 | 作用 |
@@ -152,7 +157,10 @@ watch -n 0.5 cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq
 想恢复默认 998.4 MHz 上限：`echo 998400 | sudo tee /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq`
 （临时，重启恢复），或直接重刷普通版 `boot.bin`（永久）。
 
-## 刷机（UFI001C）
+## 刷机（UFI001C / UFI003）
+
+> UFI003 走同一套流程；分区表与 UFI001C 新 GPT 一致，刷前务必用 UFI003 自己的备份（步骤相同，只把
+> 备份文件名/设备换成 UFI003 的），基带回写也只能用 UFI003 的 `fsc/fsg/modemst1/modemst2`。
 
 > ⚠️ 会覆盖原机分区表和引导程序，**务必先备份**，尤其是 `modem`/`modemst1`/`modemst2`/`fsg` 这些带 IMEI 和校准数据的分区，
 > 丢了基本无法恢复。
@@ -252,7 +260,8 @@ sudo poweroff               # 关机后再拔，不要直接断电
 
 ## 与旧刷机包的关系
 
-`../UFI001C` 和 `../ufi001c-debian超频版` 是老底包/超频包（Debian 11），**不要把它们里面的
+`../UFI001C`、`../ufi001c-debian超频版`、`../UFI003`、`../ufi003-debian超频版` 是老底包/超频包
+（后两者是 HandsomeMod/OpenWrt 底子、标注为超频版），**不要把它们里面的
 `gpt_both0.bin`、`aboot.bin`、`boot.img` 和新构建的产物混刷**。新镜像请整套使用本构建的
 `gpt_both0.bin + aboot.mbn + hyp.mbn + rpm.mbn + sbl1.mbn + tz.mbn + boot.bin + rootfs.bin`。
 旧包里的 `adb.exe`/`fastboot.exe` 可以继续用来执行刷机命令，旧包导出的基带分区备份可用于对照/恢复。

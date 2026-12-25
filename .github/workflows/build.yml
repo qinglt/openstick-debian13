@@ -8,7 +8,7 @@ on:
         required: false
         default: "trixie"
       board:
-        description: "Board DTB name (UFI001C = thwc-ufi001c)"
+        description: "Board DTB name (UFI001C/UFI003 = thwc-ufi001c, 两机型通用)"
         required: false
         default: "thwc-ufi001c"
       rootfs_mb:
