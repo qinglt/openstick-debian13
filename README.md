@@ -4,7 +4,11 @@
 [kinsamanka/OpenStick-Builder](https://github.com/kinsamanka/OpenStick-Builder)，
 自动打上 Debian 13 + UFI001C 的适配补丁，产出可直接刷入的镜像。
 
-仓库地址：<https://github.com/qinglt/openstick-debian13>（分支 `master`）。
+仓库地址：<https://github.com/qinglt/openstick-debian13>。
+
+> **当前是 `rtl8188gu` 分支**：在 `master` 的基础上额外把
+> [McMCCRU/rtl8188gu](https://github.com/McMCCRU/rtl8188gu)（RTL8188GU / RTL8710B USB WiFi 网卡，
+> VID:PID `0bda:b711`）驱动编译进镜像。详见下面「USB WiFi 驱动」一节。
 
 ## 仓库里有什么
 
@@ -13,6 +17,7 @@
 | `.github/workflows/build.yml` | Actions 工作流：起一个 `debian:trixie` 容器跑构建，上传产物 |
 | `scripts/build-in-container.sh` | 容器内实际执行的脚本：克隆上游 → 打补丁 → 构建 → 收集 `out/` |
 | `scripts/patch-dtb.py` | 构建时修补内核设备树 DTB：删掉 4G 调制解调器独占的保留内存（+86 MiB） |
+| `scripts/build-rtl8188gu.sh` | 本分支新增：下载匹配内核源码交叉编译 `8188gu.ko` 并装入 rootfs，附带 usb-modeswitch 配置 |
 | `docs/legacy-packages.md` | 对目录外两个旧刷机包（`../UFI001C`、`../ufi001c-debian超频版`）的分析与可复用点 |
 | `README.md` | 本说明 |
 
@@ -32,8 +37,11 @@
    - `rootfs_mb` 默认 `1536`（rootfs 镜像大小）
    - `free_mpss` 默认 **勾选**：释放 86 MiB 调制解调器保留内存（旧包“释放内存版”的做法），
      代价是 **4G 上网/短信不可用**；需要 LTE 就取消勾选
+   - `rtl8188gu` 默认 **勾选**（仅本分支有）：编译并内置 RTL8188GU USB WiFi 驱动；
+     不需要就取消勾选（产物名不再带 `-8188gu`，构建也快几分钟）
 3. 大约 10~25 分钟跑完，进入该次运行页面，底部 **Artifacts** 下载
-   `openstick-debian13-thwc-ufi001c-freemem.zip`（取消勾选 `free_mpss` 时为 `...-lte.zip`），解压得到：
+   `openstick-debian13-thwc-ufi001c-freemem-8188gu.zip`（取消勾选 `free_mpss` 时为 `...-lte-8188gu.zip`；
+   取消勾选 `rtl8188gu` 则不带 `-8188gu` 后缀），解压得到：
 
    | 文件 | 说明 |
    | --- | --- |
@@ -56,6 +64,7 @@
 | 4 | `scripts/build_images.sh`：根镜像大小改为可配置 | 上游写死 1.5 GiB，Debian 13 偏紧时可以调大 |
 | 5 | `scripts/setup.sh`：安装列表追加 `zram-tools`，并在 rootfs 里写好 `/etc/default/zramswap`、启用 `zramswap.service` | 512MB 内存的保底：lz4 压缩 swap，容量为可用内存 75%，避免一跑重活就 OOM |
 | 6 | `free_mpss=1` 时用 `scripts/patch-dtb.py` 改 `msm8916-thwc-ufi001c.dtb`：删 `reserved-memory/mpss@86800000`(85 MiB)、`mba`(1 MiB) 和 `qcom,msm8916-mss-pil` 节点；并屏蔽 `ModemManager`、`rmtfs` 服务 | 等价于旧超频包的“释放内存版”，多出约 86 MiB 可用内存；WiFi（wcnss）保留，4G 调制解调器不可用 |
+| 7 | （本分支）`scripts/setup.sh` 追加 `usb-modeswitch`；`scripts/build-rtl8188gu.sh` 用与设备一致的内核源码/配置交叉编译 `8188gu.ko`，装入 `/lib/modules/6.6.0-msm8916/extra/` 并 `depmod`，写 `modules-load.d` 和 `/etc/usb_modeswitch.d/0bda:1a2b` | 让 RTL8188GU USB 网卡可用：先 eject 切到 WiFi 模式，再自动加载驱动 |
 
 上游 main 已经合入的 `dnsmasq-base` 修复（PR #30）会自动带上。
 
@@ -96,6 +105,49 @@
 > `msm8916-thwc-ufi001c.dtb` 核对过节点名/结构（`mpss@86800000` 85 MiB + 动态 `mba` 1 MiB +
 > `remoteproc@4080000`）；真正的 `dtc` 编译发生在 CI 里，脚本编译后会重新反编译校验
 > （mpss/mss 必须消失，wcnss/smem 必须还在），不满足就直接让构建失败，不会出半成品包。
+
+## USB WiFi 驱动（RTL8188GU，本分支）
+
+针对 USB 网卡 RTL8188GU（芯片 RTL8710B，WiFi 模式 VID:PID `0bda:b711`；刚插上是 USB 存储/光驱模式
+`0bda:1a2b`），驱动来自 [McMCCRU/rtl8188gu](https://github.com/McMCCRU/rtl8188gu)
+（commit `c2b79fc`，Realtek 官方源码拼出的 out-of-tree 驱动，固件已内嵌在 `hal/rtl8710b/hal8710b_fw.c`，
+不需要额外的 firmware 文件）。
+
+**怎么编进去的**（`scripts/build-rtl8188gu.sh`，在 `[5/8]` 步执行）
+
+1. 内核模块必须与设备内核完全匹配：设备内核是 postmarketOS v24.06 的 `6.6.0-msm8916`
+   （`msm8916-mainline/linux` tag `v6.6-msm8916`，无 `MODVERSIONS`、无模块签名）。
+   脚本下载该 tag 源码 + pmaports v24.06 对应的 arm64 config，在容器里
+   `make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- modules_prepare`；
+2. 用 `aarch64-linux-gnu-gcc` 编译 `8188gu.ko`（`KSRC` 指向上面准备好的源码树，
+   额外加了 `-Wno-error=...` 兼容 GCC 14 对老 Realtek 代码的严格检查）；
+3. 校验 `vermagic=6.6.0-msm8916 SMP preempt mod_unload aarch64` 与 rootfs 里的内核版本一致后，
+   装入 `rootfs/lib/modules/6.6.0-msm8916/extra/8188gu.ko`，写 `/etc/modules-load.d/8188gu.conf`，
+   在容器里跑 `depmod -a -b rootfs 6.6.0-msm8916` 更新 `modules.dep` / `modules.alias`；
+4. rootfs 里装 `usb-modeswitch`（`usb-modeswitch-data` 已自带 `0bda:1a2b` 的 udev 规则），
+   并用 `/etc/usb_modeswitch.d/0bda:1a2b` 覆盖成 RTL8188GU 的目标 ID，自动把 dongle 从
+   CD-ROM 模式切到 WiFi 模式。
+
+**刷机后怎么用**
+
+```bash
+lsusb                         # 应看到 0bda:b711（若还是 0bda:1a2b，等几秒 usb_modeswitch 切换）
+dmesg | grep -i 8188          # 驱动加载、MAC 等日志
+ip link                       # 出现 wlx... 或 wlan0 之类的无线网卡
+nmcli device status           # NetworkManager 应能管理它；也可以用 nmtui 连 WiFi
+sudo modprobe 8188gu          # 手动加载（正常插上会自动加载）
+```
+
+注意：
+
+- 驱动是**针对 6.6.0-msm8916 这一个内核版本**编译的；如果以后换内核（改 `scripts/debootstrap.sh`
+  里的 apk 版本），必须同步改 `build-rtl8188gu.sh` 的 `KERNEL_TAG` / config 重新编译，否则
+  `insmod` 会报 `invalid module format`（vermagic 不匹配）。
+- 设备只有一个 USB 口（对外是 USB 从设备/RNDIS），接 USB 网卡需要 **USB OTG 转接头**并确认
+  板子工作在 host 模式；内核已开启 `CONFIG_USB=y`、`CONFIG_USB_EHCI_HCD=y`、`CONFIG_USB_OTG=y`、
+  `CONFIG_USB_STORAGE=y`，`cfg80211`/`mac80211` 内建。
+- 该驱动仓库已归档，最高在 6.5/6.6 一代内核上验证过；6.7+ 的编译修复没有合并进 master
+  （本分支不需要）。如果构建时报驱动编译错误，把日志里 `build-rtl8188gu.sh` 那段贴出来。
 
 ## 刷机（UFI001C）
 

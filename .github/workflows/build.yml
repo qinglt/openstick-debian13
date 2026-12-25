@@ -20,6 +20,11 @@ on:
         type: boolean
         required: false
         default: true
+      rtl8188gu:
+        description: "编译并内置 RTL8188GU USB WiFi 驱动（McMCCRU/rtl8188gu + usb-modeswitch）"
+        type: boolean
+        required: false
+        default: true
 
 jobs:
   build:
@@ -38,6 +43,7 @@ jobs:
             -e BOARD="${{ inputs.board || 'thwc-ufi001c' }}" \
             -e ROOTFS_MB="${{ inputs.rootfs_mb || '1536' }}" \
             -e FREE_MPSS="${{ inputs.free_mpss }}" \
+            -e RTL8188GU="${{ inputs.rtl8188gu }}" \
             -e OUT_DIR=/work/out \
             debian:trixie \
             bash /work/scripts/build-in-container.sh
@@ -48,6 +54,6 @@ jobs:
       - name: Upload images
         uses: actions/upload-artifact@v4
         with:
-          name: openstick-debian13-${{ inputs.board || 'thwc-ufi001c' }}${{ inputs.free_mpss && '-freemem' || '-lte' }}
+          name: openstick-debian13-${{ inputs.board || 'thwc-ufi001c' }}${{ inputs.free_mpss && '-freemem' || '-lte' }}${{ inputs.rtl8188gu && '-8188gu' || '' }}
           path: out/
           if-no-files-found: error

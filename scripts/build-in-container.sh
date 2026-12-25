@@ -9,6 +9,8 @@ BOARD="${BOARD:-thwc-ufi001c}"
 ROOTFS_MB="${ROOTFS_MB:-1536}"
 # FREE_MPSS=1: 删除 DTB 里 modem 的保留内存（+86 MiB，4G 不可用）；=0: 保留 LTE 支持
 FREE_MPSS_RAW="${FREE_MPSS:-1}"
+# RTL8188GU=1: 额外编译并装入 McMCCRU/rtl8188gu USB WiFi 驱动；=0: 不编译
+RTL8188GU_RAW="${RTL8188GU:-1}"
 OUT_DIR="${OUT_DIR:-/work/out}"
 WORK="${WORK:-/tmp/openstick-build}"
 BUILDER_REPO="${BUILDER_REPO:-https://github.com/kinsamanka/OpenStick-Builder.git}"
@@ -17,6 +19,11 @@ case "$FREE_MPSS_RAW" in
   1 | true | TRUE | yes | YES) FREE_MPSS=1 ;;
   0 | false | FALSE | no | NO) FREE_MPSS=0 ;;
   *) echo "FREE_MPSS 参数非法: $FREE_MPSS_RAW（应为 1/0）" >&2; exit 1 ;;
+esac
+case "$RTL8188GU_RAW" in
+  1 | true | TRUE | yes | YES) RTL8188GU=1 ;;
+  0 | false | FALSE | no | NO) RTL8188GU=0 ;;
+  *) echo "RTL8188GU 参数非法: $RTL8188GU_RAW（应为 1/0）" >&2; exit 1 ;;
 esac
 case "$BOARD" in
   "" | *[!a-z0-9-]*) echo "BOARD 参数非法: $BOARD" >&2; exit 1 ;;
@@ -58,23 +65,28 @@ ROOTFS_BYTES=$((ROOTFS_MB * 1024 * 1024))
 sed -i "s/truncate -s 1610612736 rootfs\.raw/truncate -s ${ROOTFS_BYTES} rootfs.raw/" scripts/build_images.sh
 grep -q "truncate -s ${ROOTFS_BYTES} rootfs.raw" scripts/build_images.sh || { echo "rootfs 大小补丁失败"; exit 1; }
 
-# 5) 装上 zram-tools：512MB 内存下用压缩 swap 当“内存扩容”（配置在 [5/7] 里写）
-sed -i 's/^    wpasupplicant$/    wpasupplicant zram-tools/' scripts/setup.sh
-grep -q 'wpasupplicant zram-tools' scripts/setup.sh || { echo "zram-tools 补丁失败"; exit 1; }
+# 5) 装上 zram-tools：512MB 内存下用压缩 swap 当“内存扩容”（配置在 rootfs 调优里写）；
+#    启用 RTL8188GU 时再装 usb-modeswitch，把 dongle 从 CD-ROM 模式切到 WiFi 模式
+EXTRA_PKGS="zram-tools"
+if [ "$RTL8188GU" = "1" ]; then
+  EXTRA_PKGS="zram-tools usb-modeswitch"
+fi
+sed -i "s/^    wpasupplicant$/    wpasupplicant ${EXTRA_PKGS}/" scripts/setup.sh
+grep -q "wpasupplicant ${EXTRA_PKGS}" scripts/setup.sh || { echo "额外软件包补丁失败"; exit 1; }
 
 echo "==> 上游改动一览"
 git --no-pager diff
 
-echo "==> [1/7] 安装构建依赖"
+echo "==> [1/8] 安装构建依赖"
 ./scripts/install_deps.sh
 
-echo "==> [2/7] 编译 hyp / lk1st (aboot)"
+echo "==> [2/8] 编译 hyp / lk1st (aboot)"
 ./scripts/build_hyp_aboot.sh
 
-echo "==> [3/7] 生成 GPT 并提取高通固件"
+echo "==> [3/8] 生成 GPT 并提取高通固件"
 ./scripts/extract_fw.sh
 
-echo "==> [4/7] 注册 arm64 binfmt_misc 并 debootstrap Debian ${RELEASE} (arm64) 并安装软件包"
+echo "==> [4/8] 注册 arm64 binfmt_misc 并 debootstrap Debian ${RELEASE} (arm64) 并安装软件包"
 # 容器里没有 systemd，qemu-user-static 的 binfmt 配置不会被自动加载；
 # 手动挂载 binfmt_misc 并把 Debian 自带的 qemu-aarch64 配置写进内核 register，
 # 否则 chroot 里执行 arm64 的 grep/apt-config 会报 Exec format error。
@@ -101,7 +113,14 @@ head -n 3 "$BINFMT_DIR/qemu-aarch64"
 
 RELEASE="$RELEASE" ./scripts/debootstrap.sh
 
-echo "==> [5/7] rootfs 调优: zram + $( [ "$FREE_MPSS" = 1 ] && echo '删除 modem 保留内存 (+86 MiB)' || echo '保留 4G 调制解调器内存' )"
+if [ "$RTL8188GU" = "1" ]; then
+  echo "==> [5/8] 编译 rtl8188gu USB WiFi 驱动 (RTL8188GU / RTL8710B, 0bda:b711)"
+  bash "$SCRIPT_DIR/build-rtl8188gu.sh" "$PWD/rootfs" "$WORK"
+else
+  echo "==> [5/8] 跳过 rtl8188gu 驱动 (RTL8188GU=0)"
+fi
+
+echo "==> [6/8] rootfs 调优: zram + $( [ "$FREE_MPSS" = 1 ] && echo '删除 modem 保留内存 (+86 MiB)' || echo '保留 4G 调制解调器内存' )"
 ROOTFS="$PWD/rootfs"
 [ -d "$ROOTFS/boot/dtbs/qcom" ] || { echo "rootfs 里没有 /boot/dtbs/qcom"; exit 1; }
 
@@ -131,10 +150,10 @@ fi
 # 重新打包 rootfs.tgz（后面的 build_images.sh 用的是它）
 tar cpzf rootfs.tgz --exclude="usr/bin/qemu-aarch64-static" -C rootfs .
 
-echo "==> [6/7] 编译 gt (USB gadget)"
+echo "==> [7/8] 编译 gt (USB gadget)"
 ./scripts/build_gt.sh
 
-echo "==> [7/7] 打包 boot.bin / rootfs.bin"
+echo "==> [8/8] 打包 boot.bin / rootfs.bin"
 ./scripts/build_images.sh
 
 echo "==> 收集产物到 ${OUT_DIR}"
@@ -152,6 +171,7 @@ KERNEL_APK=$(grep -o 'linux-postmarketos-qcom-msm8916-[0-9A-Za-z._-]*\.apk' scri
   echo "kernel: ${KERNEL_APK:-unknown}"
   echo "free mpss (modem reserved memory removed, +86 MiB, no LTE): $([ "$FREE_MPSS" = 1 ] && echo yes || echo no)"
   echo "zram: zram-tools (ALGO=lz4, PERCENT=75, PRIORITY=100)"
+  echo "usb wifi: $([ "$RTL8188GU" = 1 ] && echo "rtl8188gu (8188gu.ko, McMCCRU @ ${DRIVER_COMMIT:-c2b79fc}, firmware embedded, usb-modeswitch)" || echo "not included")"
   echo "built (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo
   (cd "$OUT_DIR" && sha256sum ./*.bin)
