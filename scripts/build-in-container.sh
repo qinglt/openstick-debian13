@@ -9,6 +9,8 @@ BOARD="${BOARD:-thwc-ufi001c}"
 ROOTFS_MB="${ROOTFS_MB:-1536}"
 # FREE_MPSS=1: 删除 DTB 里 modem 的保留内存（+86 MiB，4G 不可用）；=0: 保留 LTE 支持
 FREE_MPSS_RAW="${FREE_MPSS:-1}"
+# OC14=1: 实验性 CPU 超频到 1.4016 GHz（仅 DTB 追加 OPP 档位，复用 6.6 a53pll 静态表，不调压）
+OC14_RAW="${OC14:-0}"
 OUT_DIR="${OUT_DIR:-/work/out}"
 WORK="${WORK:-/tmp/openstick-build}"
 BUILDER_REPO="${BUILDER_REPO:-https://github.com/kinsamanka/OpenStick-Builder.git}"
@@ -17,6 +19,11 @@ case "$FREE_MPSS_RAW" in
   1 | true | TRUE | yes | YES) FREE_MPSS=1 ;;
   0 | false | FALSE | no | NO) FREE_MPSS=0 ;;
   *) echo "FREE_MPSS 参数非法: $FREE_MPSS_RAW（应为 1/0）" >&2; exit 1 ;;
+esac
+case "$OC14_RAW" in
+  1 | true | TRUE | yes | YES) OC14=1 ;;
+  0 | false | FALSE | no | NO) OC14=0 ;;
+  *) echo "OC14 参数非法: $OC14_RAW（应为 1/0）" >&2; exit 1 ;;
 esac
 case "$BOARD" in
   "" | *[!a-z0-9-]*) echo "BOARD 参数非法: $BOARD" >&2; exit 1 ;;
@@ -113,9 +120,11 @@ head -n 3 "$BINFMT_DIR/qemu-aarch64"
 
 RELEASE="$RELEASE" ./scripts/debootstrap.sh
 
-echo "==> [5/7] rootfs 调优: zram + $( [ "$FREE_MPSS" = 1 ] && echo '删除 modem 保留内存 (+86 MiB)' || echo '保留 4G 调制解调器内存' )"
+echo "==> [5/7] rootfs 调优: zram + $( [ "$FREE_MPSS" = 1 ] && echo '删除 modem 保留内存 (+86 MiB)' || echo '保留 4G 调制解调器内存' )$( [ "$OC14" = 1 ] && echo ' + CPU 1.4GHz 实验超频 (DTB-only)' || true )"
 ROOTFS="$PWD/rootfs"
+DTB="$ROOTFS/boot/dtbs/qcom/msm8916-${BOARD}.dtb"
 [ -d "$ROOTFS/boot/dtbs/qcom" ] || { echo "rootfs 里没有 /boot/dtbs/qcom"; exit 1; }
+[ -f "$DTB" ] || { echo "找不到设备树: $DTB"; exit 1; }
 
 # 5a) zram 配置：lz4 压缩（A53 上延迟低、发热小），容量为可用内存的 75%，优先级高于任何磁盘 swap
 mkdir -p "$ROOTFS/etc/default"
@@ -131,13 +140,19 @@ ln -sf /usr/lib/systemd/system/zramswap.service \
 
 # 5b) 可选：删掉 DTB 中 modem 的保留内存（= 旧超频包“释放内存版”v 镜像的做法）
 if [ "$FREE_MPSS" = "1" ]; then
-  DTB="$ROOTFS/boot/dtbs/qcom/msm8916-${BOARD}.dtb"
-  [ -f "$DTB" ] || { echo "找不到设备树: $DTB"; exit 1; }
   python3 "$SCRIPT_DIR/patch-dtb.py" free-mpss "$DTB"
   # modem 都删了，顺手屏蔽两个只为调制解调器服务的 systemd 服务（省几 MB 内存）
   for svc in ModemManager.service rmtfs.service; do
     ln -sf /dev/null "$ROOTFS/etc/systemd/system/$svc"
   done
+fi
+
+# 5b2) 可选（实验）：CPU 超频到 1.4016 GHz，仅 DTB 追加 CPU OPP 档位。
+#      6.6 a53pll 静态表自带 1094.4/1152/1209.6/1248/1363.2/1401.6 MHz，
+#      但 CPU OPP 表只暴露到 998.4 MHz；补上后 cpufreq 才能请求这些频率。
+#      不修改电压，属实验性选项，可能不稳定/挂死；回退重刷原 boot.bin 即可。
+if [ "$OC14" = "1" ]; then
+  python3 "$SCRIPT_DIR/patch-dtb.py" oc-14 "$DTB"
 fi
 
 # 5c) 内置 WiFi / 视频 / 法规固件
@@ -230,6 +245,7 @@ KERNEL_APK=$(grep -o 'linux-postmarketos-qcom-msm8916-[0-9A-Za-z._-]*\.apk' scri
   echo "rootfs image: ${ROOTFS_MB} MiB (ext4, android sparse image)"
   echo "kernel: ${KERNEL_APK:-unknown}"
   echo "free mpss (modem reserved memory removed, +86 MiB, no LTE): $([ "$FREE_MPSS" = 1 ] && echo yes || echo no)"
+  echo "cpu oc: $([ "$OC14" = 1 ] && echo '1.4 GHz experimental (DTB-only CPU OPP up to 1401600 kHz; no voltage scaling)' || echo none)"
   echo "zram: zram-tools (ALGO=lz4, PERCENT=75, PRIORITY=100)"
   echo "firmware: built-in wcnss (WiFi) + WCNSS_qcom_wlan_nv + venus-1.8 (video) + regulatory.db"
   echo "rootfs auto-grow: first boot resize2fs (openstick-growroot.service)"

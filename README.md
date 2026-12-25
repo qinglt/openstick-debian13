@@ -12,7 +12,7 @@
 | --- | --- |
 | `.github/workflows/build.yml` | Actions 工作流：起一个 `debian:trixie` 容器跑构建，上传产物 |
 | `scripts/build-in-container.sh` | 容器内实际执行的脚本：克隆上游 → 打补丁 → 构建 → 收集 `out/` |
-| `scripts/patch-dtb.py` | 构建时修补内核设备树 DTB：删掉 4G 调制解调器独占的保留内存（+86 MiB） |
+| `scripts/patch-dtb.py` | 构建时修补内核设备树 DTB：删掉 4G 调制解调器独占的保留内存（+86 MiB），以及可选的 CPU 1.4 GHz 实验超频（追加 OPP 档位） |
 | `scripts/rootfs-growroot.sh` | 首次启动自动扩容 rootfs 的脚本（装进 rootfs 的 `/usr/sbin/openstick-growroot.sh`，由 `openstick-growroot.service` 调用） |
 | `firmware/` | 内置进 rootfs `/lib/firmware` 的固件：`wcnss.*` + `wlan/prima/WCNSS_qcom_wlan_nv.bin`（WiFi/热点）、`qcom/venus-1.8/venus.*`（视频硬解）、`regulatory.db`/`regulatory.db.p7s`（无线法规域，来自 Debian `wireless-regdb`） |
 | `docs/legacy-packages.md` | 对目录外两个旧刷机包（`../UFI001C`、`../ufi001c-debian超频版`）的分析与可复用点 |
@@ -34,6 +34,8 @@
    - `rootfs_mb` 默认 `1536`（rootfs 镜像大小）
    - `free_mpss` 默认 **勾选**：释放 86 MiB 调制解调器保留内存（旧包“释放内存版”的做法），
      代价是 **4G 上网/短信不可用**；需要 LTE 就取消勾选
+   - `oc14` 默认 **不勾选**：实验性 CPU 超频到 1.4 GHz（DTB-only，只追加 CPU OPP 档位、不调压），
+     见下文「CPU 超频实验版」；勾选后产物文件名会多出 `-oc14` 后缀
    - `publish_release` 默认 **勾选**：构建成功后自动发布到 GitHub Release
      （tag 形如 `debian13-thwc-ufi001c-freemem-r<运行号>`，重跑同一运行会追加 `-a<尝试号>`），
      附带 zip、单个镜像文件和 `SHA256SUMS.txt`；不想发就取消勾选
@@ -42,7 +44,8 @@
      （直接下载 `openstick-debian13-thwc-ufi001c-freemem.zip` 或单个 `.bin`）
    - 该次运行页面底部 **Artifacts**：同名 zip
    
-   文件名 `openstick-debian13-thwc-ufi001c-freemem.zip`（取消勾选 `free_mpss` 时为 `...-lte.zip`），解压得到：
+   文件名 `openstick-debian13-thwc-ufi001c-freemem.zip`（取消勾选 `free_mpss` 时为 `...-lte.zip`；
+   勾选 `oc14` 时再追加 `-oc14`，如 `...-freemem-oc14.zip`），解压得到：
 
    | 文件 | 说明 |
    | --- | --- |
@@ -67,6 +70,7 @@
 | 6 | `free_mpss=1` 时用 `scripts/patch-dtb.py` 改 `msm8916-thwc-ufi001c.dtb`：删 `reserved-memory/mpss@86800000`(85 MiB)、`mba`(1 MiB) 和 `qcom,msm8916-mss-pil` 节点；并屏蔽 `ModemManager`、`rmtfs` 服务 | 等价于旧超频包的“释放内存版”，多出约 86 MiB 可用内存；WiFi（wcnss）保留，4G 调制解调器不可用 |
 | 7 | 把 `firmware/` 拷进 rootfs 的 `/lib/firmware`；用 `regulatory.db(.p7s)` 生成 `/boot/initramfs.gz` 并在 `extlinux.conf` 加 `initrd` 与 `cfg80211.ieee80211_regdom=CN`；顺带修正 `msm-firmware-loader.service` 里写错段的 `RequiresMountsFor` | 新 GPT 的 `modem`/`persist` 分区是空的（原厂分区表没有这两个分区），`msm-firmware-loader` 提不到任何固件；不内置会导致 `wcnss.mdt` 加载失败、没有 `wlan0`、热点起不来、`venus` 报错、`regulatory.db` 缺失。`regulatory.db` 在内核 initcall 阶段（~0.9s）就被请求，早于 rootfs 挂载（~1.1s），必须走 initramfs；且 6.6 内核内置的 regulatory key 不认 2026 版新签名，故 `firmware/regulatory.db*` 采用 `wireless-regdb 2022.04.08` 的 upstream 签名版 |
 | 8 | 把 `scripts/rootfs-growroot.sh` 装到 rootfs `/usr/sbin/openstick-growroot.sh`，新增并启用 `openstick-growroot.service` | 镜像里的 ext4 只有 `ROOTFS_MB`（默认 1536 MiB），而 GPT 的 rootfs 分区（`mmcblk0p14`）占满 eMMC 剩余空间（约 3.4 GiB）。首次启动自动在线 `resize2fs` 一次（成功后在 `/var/lib/openstick-growroot.done` 打标记，后续启动跳过），无需手动执行 |
+| 9 | `oc14=1` 时用 `scripts/patch-dtb.py oc-14` 在 `opp-table-cpu` 下追加 1094.4 / 1152 / 1209.6 / 1248 / 1363.2 / 1401.6 MHz 六个 OPP 节点 | 实验性 CPU 超频到 1.4016 GHz：6.6 内核 a53pll 驱动的静态频率表本来就支持这些档位（均为 19.2 MHz 整数倍，最高 1.4016 GHz = l 73），只是 CPU OPP 表没暴露，cpufreq 不会用。**只改 DTB、不重编内核、不提高电压**，详见下节 |
 
 上游 main 已经合入的 `dnsmasq-base` 修复（PR #30）会自动带上。
 
@@ -107,6 +111,46 @@
 > `msm8916-thwc-ufi001c.dtb` 核对过节点名/结构（`mpss@86800000` 85 MiB + 动态 `mba` 1 MiB +
 > `remoteproc@4080000`）；真正的 `dtc` 编译发生在 CI 里，脚本编译后会重新反编译校验
 > （mpss/mss 必须消失，wcnss/smem 必须还在），不满足就直接让构建失败，不会出半成品包。
+
+## CPU 超频实验版（1.4 GHz，DTB-only）
+
+Run workflow 时勾选 `oc14` 得到的实验产物（文件名带 `-oc14`），把 CPU 上限从默认的 998.4 MHz 提到
+**1.4016 GHz**（约 1.4 GHz，+40%），其余与同配置普通版完全一致。
+
+**原理（为什么只改 DTB 就能生效）**
+
+- 6.6 主线内核的 `qcom,msm8916-a53pll` 驱动在 DTB 的 `clock@b016000` 没有 `operating-points-v2`
+  时回退到内置静态表：`998.4 / 1094.4 / 1152 / 1209.6 / 1248 / 1363.2 / 1401.6 MHz`
+  （全部是 19.2 MHz 的整数倍，l = 52～73）。**这些频率在当前 6.6 内核二进制里本来就有**。
+- 但当前 DTB 的 CPU OPP 表 `opp-table-cpu` 只列到 998.4 MHz，cpufreq 只会用表内的档位。
+- `scripts/patch-dtb.py oc-14` 只做一件事：在该 OPP 表里追加其余 6 个 PLL 能精确产生的档位
+  （节点名 `opp-1094400000` … `opp-1401600000`，属性只有 `opp-hz`，**不加 `opp-microvolt`**）。
+- 不重新编译内核、不改模块、不涉及 5.15 旧内核；旧超频包 1.6～2.1 GHz 之所以做不到，
+  是因为那需要像旧包作者一样改内核里的 `a53pll_freq[]` 表（见 `docs/legacy-packages.md`）。
+
+**风险提示（务必看）**
+
+- **没有提高 VDD_APC 电压**：PM8916 的 SMPS 电压由引导阶段决定，本方案只加频率档位。
+  1.4 GHz 对部分 MSM8916 体质可能稳定、部分可能偶发报错/重启/开机挂死，属于抽奖；
+  CPU 重负载（编译、解压、跑分）时发热也明显增加。
+- 设备无电池、靠 USB 供电，高负载时注意供电和散热；建议不要用它跑长时间满载。
+- **回退很简单**：重刷普通版 `boot.bin`（DTB 在 boot 分区里）即可，rootfs 不用动：
+  `fastboot flash boot boot.bin && fastboot reboot`。
+- 默认（不勾选 `oc14`）产物不受任何影响。
+
+**刷入后验证**
+
+```bash
+# 可用频率应多出 1094400 1152000 1209600 1248000 1363200 1401600（单位 kHz）
+cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_available_frequencies
+cat /sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq     # 应为 1401600
+
+# 看当前实际频率随负载变化（可另开一个 ssh 跑 dd/yes 压满一个核）
+watch -n 0.5 cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq
+```
+
+想恢复默认 998.4 MHz 上限：`echo 998400 | sudo tee /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq`
+（临时，重启恢复），或直接重刷普通版 `boot.bin`（永久）。
 
 ## 刷机（UFI001C）
 

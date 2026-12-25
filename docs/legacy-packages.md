@@ -57,6 +57,13 @@ fsc | fsg 2M | aboot 1M @524288 | boot 64M @526336 | devinfo 1M @657408 | rootfs
     modem 驱动节点是 `remoteproc@4080000`，`compatible = "qcom,msm8916-mss-pil"`），共释放 86 MiB，
     并额外屏蔽 `ModemManager`/`rmtfs` 服务；另外两种变体都默认装了 `zram-tools`（lz4 压缩 swap）兜底。
 - `jsbsbxjxh66/rootfs.img` (1.07 GB)：配套 Debian 11 根文件系统。
+- **旧包超频的真正机制**（2026-12-25 补测）：1.2～2.1 各版 boot 解压后**内核二进制完全相同**
+  （5.15.0-jsbsbxjxh66+，sha256 前缀 `98fb0939c61e`），只有 appended DTB 的 CPU OPP 表不同
+  （2.1 版多出 `opp-1300000000`～`opp-2100000000` 共 9 个节点、无电压属性）。内核 `.rodata` 里的
+  `a53pll_freq[]` 表被扩展到了 1.0～2.1 GHz（1.0G→l=52、1.3G→l=69、1.8G→l=96、2.1G→l=115，
+  对应实际 998.4 MHz～2208 MHz），即**旧包 = 改内核 PLL 表 + DTB 选档**，不是纯 DTB 就能做的。
+  新 6.6 内核的 a53pll 静态表只到 1401.6 MHz（l=73），因此当前构建的 `oc14` 实验版只做到
+  1.4016 GHz（纯 DTB 追加 OPP），没有重编内核；再往上要像旧包一样改内核频率表。
 - `bin/`：与 `../UFI001C/` 完全相同的 GPT/固件/aboot（hash 已核对一致）。
 - 辅助脚本：`一键只刷boot`（`fastboot erase boot; flash boot boot.img`）、`一键只刷rootfs`
   （`fastboot erase rootfs; fastboot -S 200m flash rootfs rootfs.img`）——以后只更新系统时可直接照搬这两条命令。

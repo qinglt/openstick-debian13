@@ -20,6 +20,11 @@ on:
         type: boolean
         required: false
         default: true
+      oc14:
+        description: "实验性：CPU 超频到 1.4 GHz（仅改 DTB 的 CPU OPP 表，不调压；可能不稳定）"
+        type: boolean
+        required: false
+        default: false
       publish_release:
         description: "构建成功后自动发布到 GitHub Release"
         type: boolean
@@ -33,7 +38,7 @@ jobs:
     permissions:
       contents: write
     env:
-      IMAGE_NAME: openstick-debian13-${{ inputs.board || 'thwc-ufi001c' }}${{ inputs.free_mpss && '-freemem' || '-lte' }}
+      IMAGE_NAME: openstick-debian13-${{ inputs.board || 'thwc-ufi001c' }}${{ inputs.free_mpss && '-freemem' || '-lte' }}${{ inputs.oc14 && '-oc14' || '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -47,6 +52,7 @@ jobs:
             -e BOARD="${{ inputs.board || 'thwc-ufi001c' }}" \
             -e ROOTFS_MB="${{ inputs.rootfs_mb || '1536' }}" \
             -e FREE_MPSS="${{ inputs.free_mpss }}" \
+            -e OC14="${{ inputs.oc14 }}" \
             -e OUT_DIR=/work/out \
             debian:trixie \
             bash /work/scripts/build-in-container.sh
@@ -72,7 +78,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
-          tag="debian13-${{ inputs.board || 'thwc-ufi001c' }}${{ inputs.free_mpss && '-freemem' || '-lte' }}-r${{ github.run_number }}"
+          tag="debian13-${{ inputs.board || 'thwc-ufi001c' }}${{ inputs.free_mpss && '-freemem' || '-lte' }}${{ inputs.oc14 && '-oc14' || '' }}-r${{ github.run_number }}"
           if [ "${{ github.run_attempt }}" != "1" ]; then
             tag="${tag}-a${{ github.run_attempt }}"
           fi
@@ -84,6 +90,9 @@ jobs:
             echo '```'
             echo
             echo "- 构建提交: \`${GITHUB_SHA}\`"
+            if [ "${{ inputs.oc14 }}" = "true" ]; then
+              echo "- **CPU 超频实验版（1.4 GHz）**：DTB 的 CPU OPP 表追加了 1.0944～1.4016 GHz 档位，复用 6.6 内核自带的 a53pll 静态表，未提高电压。属实验性选项，可能不稳定或开机挂死；异常时用 fastboot 重刷原版 \`boot.bin\` 即可回退。"
+            fi
             echo "- 运行记录: [#${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})"
             echo "- 刷机步骤与注意事项见仓库 README：先做 EDL 全盘备份（尤其 fsc/fsg/modem/modemst1/modemst2/persist/sec），"
             echo "  fastboot 刷入 gpt_both0.bin、aboot/hyp/rpm/sbl1/tz、boot.bin、rootfs.bin，首次登录后 \`passwd\` 改密并 \`sudo resize2fs\` 扩分区。"
