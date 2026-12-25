@@ -135,6 +135,31 @@ if [ "$FREE_MPSS" = "1" ]; then
   done
 fi
 
+# 5c) 内置 WiFi / 视频 / 法规固件
+#     新 GPT 里 modem 与 persist 分区是空的（原厂分区表没有这两个分区），
+#     msm-firmware-loader 从分区里提不到任何 blob，必须把固件直接放进 rootfs 的 /lib/firmware：
+#       - wcnss.* + wlan/prima/WCNSS_qcom_wlan_nv.bin  -> WiFi (wcn36xx) 与热点
+#       - qcom/venus-1.8/venus.*                       -> 视频硬件编解码
+#       - regulatory.db + regulatory.db.p7s            -> 无线法规域（wireless-regdb）
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+[ -d "$REPO_ROOT/firmware" ] || { echo "找不到固件目录: $REPO_ROOT/firmware"; exit 1; }
+mkdir -p "$ROOTFS/lib/firmware"
+cp -a "$REPO_ROOT/firmware/." "$ROOTFS/lib/firmware/"
+chmod -R u=rwX,go=rX "$ROOTFS/lib/firmware"
+for f in wcnss.mdt wcnss.b00 wlan/prima/WCNSS_qcom_wlan_nv.bin \
+         qcom/venus-1.8/venus.mdt regulatory.db regulatory.db.p7s; do
+  [ -f "$ROOTFS/lib/firmware/$f" ] || { echo "固件缺失: $f"; exit 1; }
+done
+
+# 5d) msm-firmware-loader.service 里 RequiresMountsFor 写在了 [Service] 段（systemd 会警告并忽略），挪回 [Unit]
+for unit in "$ROOTFS/etc/systemd/system/msm-firmware-loader.service" \
+            "$ROOTFS/usr/lib/systemd/system/msm-firmware-loader.service"; do
+  if [ -f "$unit" ] && grep -q '^RequiresMountsFor=' "$unit"; then
+    sed -i '/^RequiresMountsFor=/d' "$unit"
+    sed -i '/^\[Unit\]/a RequiresMountsFor=/lib/firmware /usr/sbin' "$unit"
+  fi
+done
+
 # 重新打包 rootfs.tgz（后面的 build_images.sh 用的是它）
 tar cpzf rootfs.tgz --exclude="usr/bin/qemu-aarch64-static" -C rootfs .
 
@@ -159,6 +184,7 @@ KERNEL_APK=$(grep -o 'linux-postmarketos-qcom-msm8916-[0-9A-Za-z._-]*\.apk' scri
   echo "kernel: ${KERNEL_APK:-unknown}"
   echo "free mpss (modem reserved memory removed, +86 MiB, no LTE): $([ "$FREE_MPSS" = 1 ] && echo yes || echo no)"
   echo "zram: zram-tools (ALGO=lz4, PERCENT=75, PRIORITY=100)"
+  echo "firmware: built-in wcnss (WiFi) + WCNSS_qcom_wlan_nv + venus-1.8 (video) + regulatory.db"
   echo "built (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo
   (cd "$OUT_DIR" && sha256sum ./*.bin)

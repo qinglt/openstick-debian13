@@ -13,6 +13,7 @@
 | `.github/workflows/build.yml` | Actions 工作流：起一个 `debian:trixie` 容器跑构建，上传产物 |
 | `scripts/build-in-container.sh` | 容器内实际执行的脚本：克隆上游 → 打补丁 → 构建 → 收集 `out/` |
 | `scripts/patch-dtb.py` | 构建时修补内核设备树 DTB：删掉 4G 调制解调器独占的保留内存（+86 MiB） |
+| `firmware/` | 内置进 rootfs `/lib/firmware` 的固件：`wcnss.*` + `wlan/prima/WCNSS_qcom_wlan_nv.bin`（WiFi/热点）、`qcom/venus-1.8/venus.*`（视频硬解）、`regulatory.db`/`regulatory.db.p7s`（无线法规域，来自 Debian `wireless-regdb`） |
 | `docs/legacy-packages.md` | 对目录外两个旧刷机包（`../UFI001C`、`../ufi001c-debian超频版`）的分析与可复用点 |
 | `README.md` | 本说明 |
 
@@ -63,6 +64,7 @@
 | 4 | `scripts/build_images.sh`：根镜像大小改为可配置 | 上游写死 1.5 GiB，Debian 13 偏紧时可以调大 |
 | 5 | `scripts/setup.sh`：安装列表追加 `zram-tools`，并在 rootfs 里写好 `/etc/default/zramswap`、启用 `zramswap.service` | 512MB 内存的保底：lz4 压缩 swap，容量为可用内存 75%，避免一跑重活就 OOM |
 | 6 | `free_mpss=1` 时用 `scripts/patch-dtb.py` 改 `msm8916-thwc-ufi001c.dtb`：删 `reserved-memory/mpss@86800000`(85 MiB)、`mba`(1 MiB) 和 `qcom,msm8916-mss-pil` 节点；并屏蔽 `ModemManager`、`rmtfs` 服务 | 等价于旧超频包的“释放内存版”，多出约 86 MiB 可用内存；WiFi（wcnss）保留，4G 调制解调器不可用 |
+| 7 | 把 `firmware/` 拷进 rootfs 的 `/lib/firmware`；顺带修正 `msm-firmware-loader.service` 里写错段的 `RequiresMountsFor` | 新 GPT 的 `modem`/`persist` 分区是空的（原厂分区表没有这两个分区），`msm-firmware-loader` 提不到任何固件；不内置会导致 `wcnss.mdt` 加载失败、没有 `wlan0`、热点起不来、`venus` 报错、`regulatory.db` 缺失 |
 
 上游 main 已经合入的 `dnsmasq-base` 修复（PR #30）会自动带上。
 
@@ -84,7 +86,7 @@
 | 屏蔽 `ModemManager.service`、`rmtfs.service` | 没有 modem 后它们纯属占内存 | 约 5~10 MiB 常驻 |
 | `zram-tools`（两种变体都带） | `ALGO=lz4`、`PERCENT=75`、`PRIORITY=100` | 压缩 swap 兜底，防止 OOM |
 
-- 结果：`MemTotal` 大约从 **380 MiB → 465 MiB**；`wcnss`(WiFi, 6 MiB)、`venus`(视频解码, 5 MiB)、
+- 结果：实测 `MemTotal` 从约 380 MiB 提升到 **403 MiB**（不同内核/版本略有差异）；`wcnss`(WiFi, 6 MiB)、`venus`(视频解码, 5 MiB)、
   `smem/tz/hyp` 等保留内存都没动，WiFi 热点、USB 网卡、SSH 照常。
 - 代价：**4G 调制解调器用不了**（LTE 上网、短信、`mmcli` 都没有）。Debian 下这些本来就要原厂固件 +
   `msm-firmware-loader` 才能工作，如果你确实需要 4G，重新跑一次工作流并把 `free_mpss` 取消勾选即可。
