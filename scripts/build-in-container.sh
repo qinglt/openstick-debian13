@@ -29,7 +29,7 @@ export DEBIAN_FRONTEND=noninteractive
 
 echo "==> 安装 git / python3"
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends git ca-certificates python3
+apt-get install -y -qq --no-install-recommends git ca-certificates python3 cpio
 
 echo "==> 克隆 OpenStick-Builder (含子模块)"
 rm -rf "$WORK"
@@ -52,6 +52,11 @@ grep -q '^pmf=1' configs/hotspot.nmconnection || { echo "hotspot 补丁失败"; 
 # 3) 默认设备树从 UZ801 改为 UFI001C
 sed -i "s/msm8916-yiming-uz801v3\.dtb/msm8916-${BOARD}.dtb/g" configs/extlinux.conf
 grep -q "msm8916-${BOARD}.dtb" configs/extlinux.conf || { echo "extlinux 设备树补丁失败"; exit 1; }
+# 3b) 固件 initramfs（regulatory.db，见 5e）+ 默认无线法规域 CN
+grep -q '^initrd ' configs/extlinux.conf || sed -i '/^linux /a initrd /initramfs.gz' configs/extlinux.conf
+grep -q 'ieee80211_regdom=' configs/extlinux.conf || sed -i '/^append /s/$/ cfg80211.ieee80211_regdom=CN/' configs/extlinux.conf
+grep -q '^initrd /initramfs.gz' configs/extlinux.conf || { echo "extlinux initrd 补丁失败"; exit 1; }
+grep -q 'cfg80211.ieee80211_regdom=CN' configs/extlinux.conf || { echo "extlinux regdom 补丁失败"; exit 1; }
 
 # 4) rootfs 镜像大小可配置（上游写死为 1610612736 = 1536 MiB）
 ROOTFS_BYTES=$((ROOTFS_MB * 1024 * 1024))
@@ -158,6 +163,26 @@ for unit in "$ROOTFS/etc/systemd/system/msm-firmware-loader.service" \
     sed -i '/^RequiresMountsFor=/d' "$unit"
     sed -i '/^\[Unit\]/a RequiresMountsFor=/lib/firmware /usr/sbin' "$unit"
   fi
+done
+
+# 5e) 固件 initramfs：regulatory.db 在内核 initcall 阶段（约 0.9s）就被请求，此时 rootfs 还没挂载
+#     （约 1.1s），只放 /lib/firmware 会报 -2；把 regulatory.db(.p7s) 打进无 /init 的 initramfs，
+#     内核会继续挂载真实 rootfs。注意用 2022.04.08 的 upstream 签名：6.6 内核内置的 regulatory key
+#     不认 2026 版新签名（会报 malformed or signature is missing/invalid）。
+IR_DIR=$(mktemp -d)
+mkdir -p "$IR_DIR/lib/firmware" "$ROOTFS/boot"
+cp "$ROOTFS/lib/firmware/regulatory.db" "$ROOTFS/lib/firmware/regulatory.db.p7s" "$IR_DIR/lib/firmware/"
+( cd "$IR_DIR" && find . | cpio -H newc -o --owner=0:0 2>/dev/null | gzip -9 ) > "$ROOTFS/boot/initramfs.gz"
+rm -rf "$IR_DIR"
+[ -s "$ROOTFS/boot/initramfs.gz" ] || { echo "initramfs 生成失败"; exit 1; }
+
+# 5f) 若 rootfs 里也有 extlinux.conf（build_images.sh 可能直接拷它到 boot 分区），同样加上 initrd 与 regdom
+for cfg in configs/extlinux.conf "$ROOTFS/boot/extlinux/extlinux.conf"; do
+  [ -f "$cfg" ] || continue
+  grep -q '^initrd ' "$cfg" || sed -i '/^linux /a initrd /initramfs.gz' "$cfg"
+  grep -q 'ieee80211_regdom=' "$cfg" || sed -i '/^append /s/$/ cfg80211.ieee80211_regdom=CN/' "$cfg"
+  grep -q '^initrd /initramfs.gz' "$cfg" && grep -q 'cfg80211.ieee80211_regdom=CN' "$cfg" \
+    || { echo "extlinux 固件启动参数补丁失败: $cfg"; exit 1; }
 done
 
 # 重新打包 rootfs.tgz（后面的 build_images.sh 用的是它）

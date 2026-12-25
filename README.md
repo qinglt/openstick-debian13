@@ -64,7 +64,7 @@
 | 4 | `scripts/build_images.sh`：根镜像大小改为可配置 | 上游写死 1.5 GiB，Debian 13 偏紧时可以调大 |
 | 5 | `scripts/setup.sh`：安装列表追加 `zram-tools`，并在 rootfs 里写好 `/etc/default/zramswap`、启用 `zramswap.service` | 512MB 内存的保底：lz4 压缩 swap，容量为可用内存 75%，避免一跑重活就 OOM |
 | 6 | `free_mpss=1` 时用 `scripts/patch-dtb.py` 改 `msm8916-thwc-ufi001c.dtb`：删 `reserved-memory/mpss@86800000`(85 MiB)、`mba`(1 MiB) 和 `qcom,msm8916-mss-pil` 节点；并屏蔽 `ModemManager`、`rmtfs` 服务 | 等价于旧超频包的“释放内存版”，多出约 86 MiB 可用内存；WiFi（wcnss）保留，4G 调制解调器不可用 |
-| 7 | 把 `firmware/` 拷进 rootfs 的 `/lib/firmware`；顺带修正 `msm-firmware-loader.service` 里写错段的 `RequiresMountsFor` | 新 GPT 的 `modem`/`persist` 分区是空的（原厂分区表没有这两个分区），`msm-firmware-loader` 提不到任何固件；不内置会导致 `wcnss.mdt` 加载失败、没有 `wlan0`、热点起不来、`venus` 报错、`regulatory.db` 缺失 |
+| 7 | 把 `firmware/` 拷进 rootfs 的 `/lib/firmware`；用 `regulatory.db(.p7s)` 生成 `/boot/initramfs.gz` 并在 `extlinux.conf` 加 `initrd` 与 `cfg80211.ieee80211_regdom=CN`；顺带修正 `msm-firmware-loader.service` 里写错段的 `RequiresMountsFor` | 新 GPT 的 `modem`/`persist` 分区是空的（原厂分区表没有这两个分区），`msm-firmware-loader` 提不到任何固件；不内置会导致 `wcnss.mdt` 加载失败、没有 `wlan0`、热点起不来、`venus` 报错、`regulatory.db` 缺失。`regulatory.db` 在内核 initcall 阶段（~0.9s）就被请求，早于 rootfs 挂载（~1.1s），必须走 initramfs；且 6.6 内核内置的 regulatory key 不认 2026 版新签名，故 `firmware/regulatory.db*` 采用 `wireless-regdb 2022.04.08` 的 upstream 签名版 |
 
 上游 main 已经合入的 `dnsmasq-base` 修复（PR #30）会自动带上。
 
