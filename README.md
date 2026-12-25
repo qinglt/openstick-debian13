@@ -32,8 +32,15 @@
    - `rootfs_mb` 默认 `1536`（rootfs 镜像大小）
    - `free_mpss` 默认 **勾选**：释放 86 MiB 调制解调器保留内存（旧包“释放内存版”的做法），
      代价是 **4G 上网/短信不可用**；需要 LTE 就取消勾选
-3. 大约 10~25 分钟跑完，进入该次运行页面，底部 **Artifacts** 下载
-   `openstick-debian13-thwc-ufi001c-freemem.zip`（取消勾选 `free_mpss` 时为 `...-lte.zip`），解压得到：
+   - `publish_release` 默认 **勾选**：构建成功后自动发布到 GitHub Release
+     （tag 形如 `debian13-thwc-ufi001c-freemem-r<运行号>`，重跑同一运行会追加 `-a<尝试号>`），
+     附带 zip、单个镜像文件和 `SHA256SUMS.txt`；不想发就取消勾选
+3. 大约 10~25 分钟跑完，产物有两处：
+   - **Releases** 页面：`https://github.com/qinglt/openstick-debian13/releases`
+     （直接下载 `openstick-debian13-thwc-ufi001c-freemem.zip` 或单个 `.bin`）
+   - 该次运行页面底部 **Artifacts**：同名 zip
+   
+   文件名 `openstick-debian13-thwc-ufi001c-freemem.zip`（取消勾选 `free_mpss` 时为 `...-lte.zip`），解压得到：
 
    | 文件 | 说明 |
    | --- | --- |
@@ -187,7 +194,7 @@ sudo poweroff               # 关机后再拔，不要直接断电
   ```
 
   `zram-tools` 已内置，不用重复加。
-- **换 Debian 版本 / 设备树 / 镜像大小 / 是否释放 modem 内存**：直接改 Run workflow 时的四个输入参数。
+- **换 Debian 版本 / 设备树 / 镜像大小 / 是否释放 modem 内存 / 是否发布 Release**：直接改 Run workflow 时的输入参数。
 - **本地构建（不想用 Actions）**：在 Debian 13 或 WSL2 的 Debian 13 里克隆本仓库后执行
   `sudo bash scripts/build-in-container.sh`（路径按本地调整），流程等价。
 
