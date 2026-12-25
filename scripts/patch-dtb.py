@@ -276,10 +276,15 @@ def patch_oc14_verify(dts_text):
         opp_line = next((p for p in props if p.startswith("opp-hz")), None)
         if opp_line is None:
             fail(f"opp-{hz} 缺少 opp-hz 属性: {props}")
-        # dtc 反编译可能输出十进制或十六进制（如 <0x414b4800>），这里统一解析成整数比较
+        # dtc 反编译 64 位属性可能输出成两个 32 位 cell（<0x00 0xbebc200>）或 /bits/ 64 单值，
+        # 这里按大端把 cell 拼成整数再比较
         mm = re.search(r"<([^>]+)>", opp_line)
         try:
-            val = int(mm.group(1).strip(), 0) if mm else None
+            cells = re.findall(r"0x[0-9a-fA-F]+|\d+", mm.group(1)) if mm else []
+            val = 0
+            for cell in cells:
+                val = (val << 32) | int(cell, 0)
+            val = val if cells else None
         except ValueError:
             val = None
         if val != hz:
