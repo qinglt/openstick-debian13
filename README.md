@@ -4,7 +4,7 @@
 [kinsamanka/OpenStick-Builder](https://github.com/kinsamanka/OpenStick-Builder)，
 自动打上 Debian 13 + UFI001C 的适配补丁，产出可直接刷入的镜像。
 
-本文件夹本身就是 GitHub 仓库的根目录（`openstick-debian13/`），直接在这里 `git init` 推送即可。
+仓库地址：<https://github.com/qinglt/openstick-debian13>（分支 `master`）。
 
 ## 仓库里有什么
 
@@ -18,26 +18,21 @@
 
 ## 构建流程
 
-1. 在 GitHub 新建一个仓库（公开/私有都行，比如 `openstick-debian13`）。
-2. 把本目录推上去：
+1. 仓库已建好：<https://github.com/qinglt/openstick-debian13>，本地目录
+   `D:/Documents/git/4G-WiFi/openstick-debian13` 已关联 `origin/master`，后续改完直接：
 
    ```bash
    cd D:/Documents/git/4G-WiFi/openstick-debian13
-   git init
-   git add .
-   git commit -m "Build OpenStick Debian 13 image for UFI001C"
-   git branch -M main
-   git remote add origin https://github.com/<你的用户名>/openstick-debian13.git
-   git push -u origin main
+   git add -A && git commit -m "..." && git push
    ```
 
-3. 打开仓库的 **Actions** → 左侧 `Build OpenStick Debian 13 (UFI001C)` → **Run workflow**
+2. 打开仓库的 **Actions** → 左侧 `Build OpenStick Debian 13 (UFI001C)` → **Run workflow**
    - `release` 默认 `trixie`（Debian 13）
    - `board` 默认 `thwc-ufi001c`（UFI001C 的设备树）
    - `rootfs_mb` 默认 `1536`（rootfs 镜像大小）
    - `free_mpss` 默认 **勾选**：释放 86 MiB 调制解调器保留内存（旧包“释放内存版”的做法），
      代价是 **4G 上网/短信不可用**；需要 LTE 就取消勾选
-4. 大约 10~25 分钟跑完，进入该次运行页面，底部 **Artifacts** 下载
+3. 大约 10~25 分钟跑完，进入该次运行页面，底部 **Artifacts** 下载
    `openstick-debian13-thwc-ufi001c-freemem.zip`（取消勾选 `free_mpss` 时为 `...-lte.zip`），解压得到：
 
    | 文件 | 说明 |
