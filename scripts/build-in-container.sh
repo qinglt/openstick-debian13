@@ -74,6 +74,13 @@ fi
 sed -i "s/^    wpasupplicant$/    wpasupplicant ${EXTRA_PKGS}/" scripts/setup.sh
 grep -q "wpasupplicant ${EXTRA_PKGS}" scripts/setup.sh || { echo "额外软件包补丁失败"; exit 1; }
 
+# 6) debian:trixie 基础镜像里没有 mkfs.ext2 / mkfs.ext4（e2fsprogs），上游 install_deps.sh 也没装，
+#    打包 boot/rootfs 时会报 mkfs.ext2: not found；顺带显式装上 util-linux（mount/umount/truncate）
+sed -i 's|^    fdisk \\$|    e2fsprogs \\\n    fdisk \\|' scripts/install_deps.sh
+grep -q '^    e2fsprogs \\$' scripts/install_deps.sh || { echo "e2fsprogs 补丁失败"; exit 1; }
+sed -i 's|^    unzip \\$|    unzip \\\n    util-linux \\|' scripts/install_deps.sh
+grep -q '^    util-linux \\$' scripts/install_deps.sh || { echo "util-linux 补丁失败"; exit 1; }
+
 echo "==> 上游改动一览"
 git --no-pager diff
 
