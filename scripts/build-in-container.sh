@@ -185,6 +185,28 @@ for cfg in configs/extlinux.conf "$ROOTFS/boot/extlinux/extlinux.conf"; do
     || { echo "extlinux 固件启动参数补丁失败: $cfg"; exit 1; }
 done
 
+# 5g) 首次启动自动扩容 rootfs：镜像里的 ext4 只有 ROOTFS_MB（默认 1536 MiB），
+#     而 GPT 的 rootfs 分区（mmcblk0p14）占满整块 eMMC 剩余空间（约 3.4 GiB）。
+#     首次启动时由 openstick-growroot.service 在线 resize2fs 一次（stamp 文件保证只跑一次）。
+install -D -m 755 "$SCRIPT_DIR/rootfs-growroot.sh" "$ROOTFS/usr/sbin/openstick-growroot.sh"
+mkdir -p "$ROOTFS/etc/systemd/system/multi-user.target.wants"
+cat > "$ROOTFS/etc/systemd/system/openstick-growroot.service" <<'EOF'
+[Unit]
+Description=Expand rootfs filesystem to fill rootfs partition (first boot)
+After=local-fs.target systemd-remount-fs.service
+ConditionPathExists=!/var/lib/openstick-growroot.done
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/openstick-growroot.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+ln -sf /etc/systemd/system/openstick-growroot.service \
+       "$ROOTFS/etc/systemd/system/multi-user.target.wants/openstick-growroot.service"
+
 # 重新打包 rootfs.tgz（后面的 build_images.sh 用的是它）
 tar cpzf rootfs.tgz --exclude="usr/bin/qemu-aarch64-static" -C rootfs .
 
@@ -210,6 +232,7 @@ KERNEL_APK=$(grep -o 'linux-postmarketos-qcom-msm8916-[0-9A-Za-z._-]*\.apk' scri
   echo "free mpss (modem reserved memory removed, +86 MiB, no LTE): $([ "$FREE_MPSS" = 1 ] && echo yes || echo no)"
   echo "zram: zram-tools (ALGO=lz4, PERCENT=75, PRIORITY=100)"
   echo "firmware: built-in wcnss (WiFi) + WCNSS_qcom_wlan_nv + venus-1.8 (video) + regulatory.db"
+  echo "rootfs auto-grow: first boot resize2fs (openstick-growroot.service)"
   echo "built (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo
   (cd "$OUT_DIR" && sha256sum ./*.bin)

@@ -13,6 +13,7 @@
 | `.github/workflows/build.yml` | Actions 工作流：起一个 `debian:trixie` 容器跑构建，上传产物 |
 | `scripts/build-in-container.sh` | 容器内实际执行的脚本：克隆上游 → 打补丁 → 构建 → 收集 `out/` |
 | `scripts/patch-dtb.py` | 构建时修补内核设备树 DTB：删掉 4G 调制解调器独占的保留内存（+86 MiB） |
+| `scripts/rootfs-growroot.sh` | 首次启动自动扩容 rootfs 的脚本（装进 rootfs 的 `/usr/sbin/openstick-growroot.sh`，由 `openstick-growroot.service` 调用） |
 | `firmware/` | 内置进 rootfs `/lib/firmware` 的固件：`wcnss.*` + `wlan/prima/WCNSS_qcom_wlan_nv.bin`（WiFi/热点）、`qcom/venus-1.8/venus.*`（视频硬解）、`regulatory.db`/`regulatory.db.p7s`（无线法规域，来自 Debian `wireless-regdb`） |
 | `docs/legacy-packages.md` | 对目录外两个旧刷机包（`../UFI001C`、`../ufi001c-debian超频版`）的分析与可复用点 |
 | `README.md` | 本说明 |
@@ -65,6 +66,7 @@
 | 5 | `scripts/setup.sh`：安装列表追加 `zram-tools`，并在 rootfs 里写好 `/etc/default/zramswap`、启用 `zramswap.service` | 512MB 内存的保底：lz4 压缩 swap，容量为可用内存 75%，避免一跑重活就 OOM |
 | 6 | `free_mpss=1` 时用 `scripts/patch-dtb.py` 改 `msm8916-thwc-ufi001c.dtb`：删 `reserved-memory/mpss@86800000`(85 MiB)、`mba`(1 MiB) 和 `qcom,msm8916-mss-pil` 节点；并屏蔽 `ModemManager`、`rmtfs` 服务 | 等价于旧超频包的“释放内存版”，多出约 86 MiB 可用内存；WiFi（wcnss）保留，4G 调制解调器不可用 |
 | 7 | 把 `firmware/` 拷进 rootfs 的 `/lib/firmware`；用 `regulatory.db(.p7s)` 生成 `/boot/initramfs.gz` 并在 `extlinux.conf` 加 `initrd` 与 `cfg80211.ieee80211_regdom=CN`；顺带修正 `msm-firmware-loader.service` 里写错段的 `RequiresMountsFor` | 新 GPT 的 `modem`/`persist` 分区是空的（原厂分区表没有这两个分区），`msm-firmware-loader` 提不到任何固件；不内置会导致 `wcnss.mdt` 加载失败、没有 `wlan0`、热点起不来、`venus` 报错、`regulatory.db` 缺失。`regulatory.db` 在内核 initcall 阶段（~0.9s）就被请求，早于 rootfs 挂载（~1.1s），必须走 initramfs；且 6.6 内核内置的 regulatory key 不认 2026 版新签名，故 `firmware/regulatory.db*` 采用 `wireless-regdb 2022.04.08` 的 upstream 签名版 |
+| 8 | 把 `scripts/rootfs-growroot.sh` 装到 rootfs `/usr/sbin/openstick-growroot.sh`，新增并启用 `openstick-growroot.service` | 镜像里的 ext4 只有 `ROOTFS_MB`（默认 1536 MiB），而 GPT 的 rootfs 分区（`mmcblk0p14`）占满 eMMC 剩余空间（约 3.4 GiB）。首次启动自动在线 `resize2fs` 一次（成功后在 `/var/lib/openstick-growroot.done` 打标记，后续启动跳过），无需手动执行 |
 
 上游 main 已经合入的 `dnsmasq-base` 修复（PR #30）会自动带上。
 
@@ -182,10 +184,14 @@ ssh user@192.168.5.1        # 密码 1
 
 ```bash
 passwd                      # 改密码
-sudo resize2fs /dev/disk/by-partlabel/rootfs   # 扩满 rootfs 分区
 free -h; swapon --show      # 确认内存 ~460MiB、/dev/zram0 已挂为 swap
+df -h /                     # 首次启动已自动扩满 rootfs（约 3.3G），无需手动 resize2fs
 sudo poweroff               # 关机后再拔，不要直接断电
 ```
+
+> 新镜像首次启动会自动把 rootfs 文件系统扩到整个分区（`openstick-growroot.service`，
+> 日志见 `journalctl -u openstick-growroot`）。如果 `df -h /` 仍显示 1.5G，可手动补一次：
+> `sudo resize2fs /dev/disk/by-partlabel/rootfs`。
 
 ## 自定义
 
