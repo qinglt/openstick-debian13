@@ -1,0 +1,53 @@
+name: Build OpenStick Debian 13 (UFI001C)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Debian suite"
+        required: false
+        default: "trixie"
+      board:
+        description: "Board DTB name (UFI001C = thwc-ufi001c)"
+        required: false
+        default: "thwc-ufi001c"
+      rootfs_mb:
+        description: "rootfs image size in MiB"
+        required: false
+        default: "1536"
+      free_mpss:
+        description: "释放 modem 保留内存 +86 MiB（旧包“释放内存版”做法；4G 上网/短信不可用）"
+        type: boolean
+        required: false
+        default: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build inside Debian 13 (trixie) container
+        run: |
+          docker run --rm --privileged \
+            -v "$GITHUB_WORKSPACE:/work" \
+            -w /work \
+            -e RELEASE="${{ inputs.release || 'trixie' }}" \
+            -e BOARD="${{ inputs.board || 'thwc-ufi001c' }}" \
+            -e ROOTFS_MB="${{ inputs.rootfs_mb || '1536' }}" \
+            -e FREE_MPSS="${{ inputs.free_mpss }}" \
+            -e OUT_DIR=/work/out \
+            debian:trixie \
+            bash /work/scripts/build-in-container.sh
+
+      - name: Show manifest
+        run: cat out/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload images
+        uses: actions/upload-artifact@v4
+        with:
+          name: openstick-debian13-${{ inputs.board || 'thwc-ufi001c' }}${{ inputs.free_mpss && '-freemem' || '-lte' }}
+          path: out/
+          if-no-files-found: error
