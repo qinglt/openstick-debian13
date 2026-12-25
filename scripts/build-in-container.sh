@@ -74,7 +74,31 @@ echo "==> [2/7] 编译 hyp / lk1st (aboot)"
 echo "==> [3/7] 生成 GPT 并提取高通固件"
 ./scripts/extract_fw.sh
 
-echo "==> [4/7] debootstrap Debian ${RELEASE} (arm64) 并安装软件包"
+echo "==> [4/7] 注册 arm64 binfmt_misc 并 debootstrap Debian ${RELEASE} (arm64) 并安装软件包"
+# 容器里没有 systemd，qemu-user-static 的 binfmt 配置不会被自动加载；
+# 手动挂载 binfmt_misc 并把 Debian 自带的 qemu-aarch64 配置写进内核 register，
+# 否则 chroot 里执行 arm64 的 grep/apt-config 会报 Exec format error。
+BINFMT_DIR=/proc/sys/fs/binfmt_misc
+if [ ! -e "$BINFMT_DIR/register" ]; then
+  mkdir -p "$BINFMT_DIR"
+  mount -t binfmt_misc binfmt_misc "$BINFMT_DIR" || true
+fi
+if [ ! -e "$BINFMT_DIR/register" ]; then
+  echo "无法挂载 binfmt_misc，docker run 需要 --privileged" >&2
+  exit 1
+fi
+if [ ! -e "$BINFMT_DIR/qemu-aarch64" ]; then
+  if [ -r /usr/share/qemu/binfmt.d/qemu-aarch64.conf ]; then
+    cat /usr/share/qemu/binfmt.d/qemu-aarch64.conf > "$BINFMT_DIR/register" || true
+  fi
+fi
+if [ ! -e "$BINFMT_DIR/qemu-aarch64" ]; then
+  # 兜底：直接指定静态解释器 /usr/bin/qemu-aarch64-static（容器内为 x86_64 程序）
+  printf '%b\n' ':qemu-aarch64:M::\x7f\x45\x4c\x46\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\xb7\x00:\xff\xff\xff\xff\xff\xff\xff\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff:/usr/bin/qemu-aarch64-static:PF' > "$BINFMT_DIR/register" || true
+fi
+[ -e "$BINFMT_DIR/qemu-aarch64" ] || { echo "qemu-aarch64 binfmt 注册失败" >&2; exit 1; }
+head -n 3 "$BINFMT_DIR/qemu-aarch64"
+
 RELEASE="$RELEASE" ./scripts/debootstrap.sh
 
 echo "==> [5/7] rootfs 调优: zram + $( [ "$FREE_MPSS" = 1 ] && echo '删除 modem 保留内存 (+86 MiB)' || echo '保留 4G 调制解调器内存' )"
