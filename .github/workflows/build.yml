@@ -20,11 +20,20 @@ on:
         type: boolean
         required: false
         default: true
+      publish_release:
+        description: "构建成功后自动发布到 GitHub Release"
+        type: boolean
+        required: false
+        default: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    permissions:
+      contents: write
+    env:
+      IMAGE_NAME: openstick-debian13-${{ inputs.board || 'thwc-ufi001c' }}${{ inputs.free_mpss && '-freemem' || '-lte' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -48,6 +57,40 @@ jobs:
       - name: Upload images
         uses: actions/upload-artifact@v4
         with:
-          name: openstick-debian13-${{ inputs.board || 'thwc-ufi001c' }}${{ inputs.free_mpss && '-freemem' || '-lte' }}
+          name: ${{ env.IMAGE_NAME }}
           path: out/
           if-no-files-found: error
+
+      - name: Package zip for release
+        run: |
+          (cd out && zip -j -q "../${IMAGE_NAME}.zip" ./*)
+          ls -lh "${IMAGE_NAME}.zip"
+
+      - name: Publish GitHub Release
+        if: ${{ inputs.publish_release }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="debian13-${{ inputs.board || 'thwc-ufi001c' }}${{ inputs.free_mpss && '-freemem' || '-lte' }}-r${{ github.run_number }}"
+          if [ "${{ github.run_attempt }}" != "1" ]; then
+            tag="${tag}-a${{ github.run_attempt }}"
+          fi
+          {
+            echo "OpenStick Debian ${{ inputs.release || 'trixie' }} 刷机包（MSM8916 / UFI001C）"
+            echo
+            echo '```'
+            cat out/SHA256SUMS.txt
+            echo '```'
+            echo
+            echo "- 构建提交: \`${GITHUB_SHA}\`"
+            echo "- 运行记录: [#${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})"
+            echo "- 刷机步骤与注意事项见仓库 README：先做 EDL 全盘备份（尤其 fsc/fsg/modem/modemst1/modemst2/persist/sec），"
+            echo "  fastboot 刷入 gpt_both0.bin、aboot/hyp/rpm/sbl1/tz、boot.bin、rootfs.bin，首次登录后 \`passwd\` 改密并 \`sudo resize2fs\` 扩分区。"
+          } > release-notes.md
+          gh release create "$tag" \
+            --title "${IMAGE_NAME} (run #${{ github.run_number }})" \
+            --notes-file release-notes.md \
+            --target "$GITHUB_SHA" \
+            "${IMAGE_NAME}.zip" out/SHA256SUMS.txt out/*.bin
+          echo "Release: ${{ github.server_url }}/${{ github.repository }}/releases/tag/$tag" >> "$GITHUB_STEP_SUMMARY"
