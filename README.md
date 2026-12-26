@@ -21,6 +21,7 @@
 | `scripts/rootfs-growroot.sh` | 首次启动自动扩容 rootfs 的脚本（装进 rootfs 的 `/usr/sbin/openstick-growroot.sh`，由 `openstick-growroot.service` 调用） |
 | `firmware/` | 内置进 rootfs `/lib/firmware` 的固件：`wcnss.*` + `wlan/prima/WCNSS_qcom_wlan_nv.bin`（WiFi/热点）、`qcom/venus-1.8/venus.*`（视频硬解）、`regulatory.db`/`regulatory.db.p7s`（无线法规域，来自 Debian `wireless-regdb`） |
 | `tools/flash-debian13.ps1` | Windows 一键刷机脚本（打包时放进 Release zip）：刷 GPT/引导/boot/rootfs、回写 `backup\` 里的基带备份、reboot |
+| `tools/backup-edl.bat` | Windows 一键 EDL 备份脚本（打包时放进 Release zip）：9008 模式下读全盘 `orig_fw.bin`（可选）和 `fsc/fsg/modemst1/modemst2/sec` 到 `backup\`，并校验文件大小 |
 | `docs/legacy-packages.md` | 对目录外两个旧刷机包（`../UFI001C`、`../ufi001c-debian超频版`）的分析与可复用点 |
 | `README.md` | 本说明 |
 
@@ -64,6 +65,7 @@
    | `zeros.bin` | 1 MiB 全零文件：Debian 下 `edl w boot zeros.bin` 破坏 boot 头，`lk1st` 才会进 fastboot |
    | `platform-tools/fastboot.exe` | Windows 版 fastboot（Google platform-tools 最新版，连同 `AdbWinApi.dll`、`AdbWinUsbApi.dll`；不含 `adb.exe`） |
    | `flash-debian13.ps1` | Windows 一键刷机脚本（脚本按自身目录找 `platform-tools\fastboot.exe`、镜像和 `backup\`） |
+   | `backup-edl.bat` | Windows 一键 EDL 备份脚本：设备进 9008 后双击，自动读全盘 `orig_fw.bin`（可选）+ `fsc/fsg/modemst1/modemst2/sec` 到 `backup\` 并校验大小（需先 `pip install edlclient`） |
 
 ## 对上游做了什么（补丁说明）
 
@@ -175,13 +177,22 @@ watch -n 0.5 cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq
 `Qualcomm HS-USB QDLoader 9008`。安装 [edl](https://github.com/bkerler/edl)
 （`pip install edlclient` 或按仓库 README 源码安装）。
 
-```bash
-# 全盘备份（救砖底牌）
-edl rf orig_fw.bin
+**Windows 一键备份**：解压新包后双击 `backup-edl.bat`（设备先进 9008 模式；脚本会找 PATH 里的
+`edl`，或同目录下的 `edl\edl.bat` / `edl\edl.py`），自动生成 `backup\`：
 
-# 单独备份关键分区
-for n in fsc fsg modem modemst1 modemst2 persist sec; do
-  edl r ${n} ${n}.bin
+- `fsc.bin` `fsg.bin` `modemst1.bin` `modemst2.bin` `sec.bin`：回写必需的 5 个分区（刷机脚本会校验大小）
+- `cdt.bin` `devinfo.bin`：仅作参考（新 GPT 没有这两个分区，不能回写）
+- `orig_fw.bin`：全盘备份（约 3.8GB，救砖底牌，脚本里可选是否做）
+
+手动命令等价如下（把 `backup\` 换成当前目录即可）：
+
+```bash
+# 全盘备份（救砖底牌，可选）
+edl rf backup/orig_fw.bin
+
+# 单独备份关键分区（cdt/devinfo 仅参考）
+for n in fsc fsg modemst1 modemst2 sec cdt devinfo; do
+  edl r ${n} backup/${n}.bin
 done
 ```
 
@@ -208,8 +219,8 @@ fastboot devices
 
 ### 3. 刷入镜像（在解压后的产物目录里执行）
 
-**Windows 一键脚本**（zip 已自带 `platform-tools\fastboot.exe` 和 `flash-debian13.ps1`）：
-先把自己的基带备份放到 `backup\`（`fsc.bin` 1024 字节、`fsg.bin` / `modemst1.bin` / `modemst2.bin` 2 MiB、`sec.bin` 16384 字节），然后：
+**Windows 一键脚本**（zip 已自带 `platform-tools\fastboot.exe`、`flash-debian13.ps1`、`backup-edl.bat`）：
+先把自己的基带备份放到 `backup\`（直接跑 `backup-edl.bat` 生成即可；要求 `fsc.bin` 1024 字节、`fsg.bin` / `modemst1.bin` / `modemst2.bin` 2 MiB、`sec.bin` 16384 字节），然后：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\flash-debian13.ps1

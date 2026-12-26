@@ -73,6 +73,7 @@ jobs:
           pkg=$(mktemp -d)
           cp out/* "$pkg/"
           cp tools/flash-debian13.ps1 "$pkg/"
+          cp tools/backup-edl.bat "$pkg/"
           # Windows 版 fastboot：只取 fastboot.exe 和两个依赖 DLL（adb.exe 等不需要）
           curl -fsSL --retry 3 -o /tmp/platform-tools-win.zip \
             https://dl.google.com/android/repository/platform-tools-latest-windows.zip
@@ -108,7 +109,7 @@ jobs:
             echo '```'
             echo
             echo "- 构建提交: \`${GITHUB_SHA}\`"
-            echo "- 包内附带：\`platform-tools/fastboot.exe\`（Windows 版 fastboot + 两个依赖 DLL）、\`zeros.bin\`（1 MiB 全零，Debian 下 \`edl w boot zeros.bin\` 破坏 boot 头以进入 fastboot）、\`flash-debian13.ps1\`（Windows 一键刷机脚本，解压后把自己的基带备份放进 \`backup\\\` 再运行）"
+            echo "- 包内附带：\`platform-tools/fastboot.exe\`（Windows 版 fastboot + 两个依赖 DLL）、\`zeros.bin\`（1 MiB 全零，Debian 下 \`edl w boot zeros.bin\` 破坏 boot 头以进入 fastboot）、\`flash-debian13.ps1\`（Windows 一键刷机脚本，解压后把自己的基带备份放进 \`backup\\\` 再运行）、\`backup-edl.bat\`（Windows 一键 EDL 备份：读全盘 orig_fw.bin + fsc/fsg/modemst1/modemst2/sec 到 \`backup\\\`，需先 \`pip install edlclient\`）"
             if [ "${{ inputs.oc14 }}" = "true" ]; then
               echo "- **CPU 超频实验版（1.4 GHz）**：DTB 的 CPU OPP 表追加了 1.0944～1.4016 GHz 档位，复用 6.6 内核自带的 a53pll 静态表，未提高电压。属实验性选项，可能不稳定或开机挂死；异常时用 fastboot 重刷原版 \`boot.bin\` 即可回退。"
             fi
