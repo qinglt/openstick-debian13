@@ -28,6 +28,14 @@ esac
 case "$BOARD" in
   "" | *[!a-z0-9-]*) echo "BOARD 参数非法: $BOARD" >&2; exit 1 ;;
 esac
+# UFI003 与 UFI001C 共用同一份设备树（内核只提供 msm8916-thwc-ufi001c.dtb），
+# 避免选错板型名时在 [5/7] 才报“找不到设备树”，这里统一归一化。
+case "$BOARD" in
+  thwc-ufi003 | thwc-ufi003-* | ufi003)
+    echo "提示: BOARD=$BOARD 与 UFI001C 共用设备树，已归一化为 thwc-ufi001c"
+    BOARD="thwc-ufi001c"
+    ;;
+esac
 case "$ROOTFS_MB" in
   "" | *[!0-9]*) echo "ROOTFS_MB 参数非法: $ROOTFS_MB" >&2; exit 1 ;;
 esac
@@ -124,7 +132,12 @@ echo "==> [5/7] rootfs 调优: zram + $( [ "$FREE_MPSS" = 1 ] && echo '删除 mo
 ROOTFS="$PWD/rootfs"
 DTB="$ROOTFS/boot/dtbs/qcom/msm8916-${BOARD}.dtb"
 [ -d "$ROOTFS/boot/dtbs/qcom" ] || { echo "rootfs 里没有 /boot/dtbs/qcom"; exit 1; }
-[ -f "$DTB" ] || { echo "找不到设备树: $DTB"; exit 1; }
+[ -f "$DTB" ] || {
+  echo "找不到设备树: $DTB" >&2
+  echo "  rootfs 内可用的 UFI 设备树: $(ls "$ROOTFS/boot/dtbs/qcom" | grep -i -E 'ufi|thwc' | tr '\n' ' ')" >&2
+  echo "  UFI001C / UFI003 都应使用 BOARD=thwc-ufi001c" >&2
+  exit 1
+}
 
 # 5a) zram 配置：lz4 压缩（A53 上延迟低、发热小），容量为可用内存的 75%，优先级高于任何磁盘 swap
 mkdir -p "$ROOTFS/etc/default"

@@ -37,9 +37,24 @@ jobs:
     timeout-minutes: 120
     permissions:
       contents: write
-    env:
-      IMAGE_NAME: openstick-debian13-${{ inputs.board || 'thwc-ufi001c' }}${{ inputs.free_mpss && '-freemem' || '-lte' }}${{ inputs.oc14 && '-oc14' || '' }}
     steps:
+      - name: Normalize board name
+        run: |
+          b="${{ inputs.board || 'thwc-ufi001c' }}"
+          case "$b" in
+            thwc-ufi003 | thwc-ufi003-* | ufi003)
+              echo "::warning::UFI003 与 UFI001C 共用设备树 msm8916-thwc-ufi001c.dtb，板型名已归一化为 thwc-ufi001c"
+              b="thwc-ufi001c"
+              ;;
+          esac
+          case "$b" in
+            "" | *[!a-z0-9-]*) echo "::error::BOARD 参数非法: $b"; exit 1 ;;
+          esac
+          {
+            echo "BOARD_NAME=$b"
+            echo "IMAGE_NAME=openstick-debian13-${b}${{ inputs.free_mpss && '-freemem' || '-lte' }}${{ inputs.oc14 && '-oc14' || '' }}"
+          } >> "$GITHUB_ENV"
+
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -49,7 +64,7 @@ jobs:
             -v "$GITHUB_WORKSPACE:/work" \
             -w /work \
             -e RELEASE="${{ inputs.release || 'trixie' }}" \
-            -e BOARD="${{ inputs.board || 'thwc-ufi001c' }}" \
+            -e BOARD="${BOARD_NAME}" \
             -e ROOTFS_MB="${{ inputs.rootfs_mb || '1536' }}" \
             -e FREE_MPSS="${{ inputs.free_mpss }}" \
             -e OC14="${{ inputs.oc14 }}" \
@@ -97,7 +112,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
-          tag="debian13-${{ inputs.board || 'thwc-ufi001c' }}${{ inputs.free_mpss && '-freemem' || '-lte' }}${{ inputs.oc14 && '-oc14' || '' }}-r${{ github.run_number }}"
+          tag="debian13-${BOARD_NAME}${{ inputs.free_mpss && '-freemem' || '-lte' }}${{ inputs.oc14 && '-oc14' || '' }}-r${{ github.run_number }}"
           if [ "${{ github.run_attempt }}" != "1" ]; then
             tag="${tag}-a${{ github.run_attempt }}"
           fi

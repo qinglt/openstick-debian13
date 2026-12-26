@@ -37,7 +37,8 @@
 
 2. 打开仓库的 **Actions** → 左侧 `Build OpenStick Debian 13 (UFI001C)` → **Run workflow**
    - `release` 默认 `trixie`（Debian 13）
-   - `board` 默认 `thwc-ufi001c`（UFI001C 的设备树）
+   - `board` 默认 `thwc-ufi001c`（UFI001C 的设备树）；填 `thwc-ufi003` 也会被自动归一化为 `thwc-ufi001c`
+     （两机型共用 `msm8916-thwc-ufi001c.dtb`，内核里没有 `thwc-ufi003.dtb`，别填错）
    - `rootfs_mb` 默认 `1536`（rootfs 镜像大小）
    - `free_mpss` 默认 **勾选**：释放 86 MiB 调制解调器保留内存（旧包“释放内存版”的做法），
      代价是 **4G 上网/短信不可用**；需要 LTE 就取消勾选
