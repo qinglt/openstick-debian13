@@ -104,6 +104,44 @@ function Wait-Fastboot {
     return @()
 }
 
+function Invoke-Edl {
+    param([Parameter(Mandatory)][string[]]$Arguments)
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $out = & edl @Arguments 2>&1
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
+    $text = ($out | ForEach-Object { "$_" }) -join "`n"
+    $text = $text -replace "`r", "`n"
+    $text = ($text -split "`n" | Where-Object { $_.Trim() -ne '' }) -join "`n"
+    Write-Host $text
+    if ($code -ne 0) { throw "edl $($Arguments -join ' ') 失败 (exit=$code)" }
+}
+
+function Enter-FastbootViaEdl {
+    # 换 GPT 后新表偏移全变，旧 SBL1 已失效，reboot-bootloader 会掉回 9008(EDL)；
+    # 必须经 EDL 把引导链写到新偏移，再 edl reset 进 fastboot。
+    $edlCmd = Get-Command edl -ErrorAction SilentlyContinue
+    if (-not $edlCmd) {
+        Write-Host "[X] 找不到 edl 命令（pip install edlclient）。请在设备 9008 下手动执行：" -ForegroundColor Red
+        Write-Host "    edl w sbl1 sbl1.mbn ; edl w rpm rpm.mbn ; edl w tz tz.mbn" -ForegroundColor Yellow
+        Write-Host "    edl w hyp hyp.mbn ; edl w aboot aboot.mbn ; edl w boot zeros.bin ; edl reset" -ForegroundColor Yellow
+        Write-Host "    然后重新运行本脚本（会自动识别新 GPT 并跳过 GPT 步骤）。" -ForegroundColor Yellow
+        exit 1
+    }
+    Write-Host "设备在 9008(EDL) 模式，开始写入引导链到新分区表偏移 ..."
+    foreach ($pair in @(@('sbl1','sbl1.mbn'), @('rpm','rpm.mbn'), @('tz','tz.mbn'), @('hyp','hyp.mbn'), @('aboot','aboot.mbn'), @('boot','zeros.bin'))) {
+        Invoke-Edl -Arguments @('w', $pair[0], $pair[1])
+    }
+    try { Invoke-Edl -Arguments @('reset') } catch { }
+    $devs = Wait-Fastboot -TimeoutSeconds 60
+    if ($devs.Count -eq 0) {
+        Write-Host "[X] edl reset 后 60 秒内未发现 fastboot 设备。" -ForegroundColor Red
+        exit 1
+    }
+    Write-Host "设备已重新连接: $($devs[0])"
+}
+
 # ---------- 1. 前置检查 ----------
 Write-Step "检查文件"
 
@@ -179,7 +217,7 @@ function Test-NewGpt {
     $out = & $fastboot getvar partition-size:modem 2>&1
     $ErrorActionPreference = $prevEap
     $t = ($out | ForEach-Object { "$_" }) -join "`n"
-    return ($t -match 'partition-size:modem://s*0x4000000')
+    return ($t -match 'partition-size:modem:\s*0x4000000')
 }
 $gptReady = Test-NewGpt
 
@@ -227,21 +265,21 @@ foreach ($s in $steps) {
         Invoke-Fastboot -Arguments $s.Args
     } catch {
         Write-Host "[X] $_" -ForegroundColor Red
-        Write-Host "    刷写中断。若报 partition not found，可先执行：" -ForegroundColor Yellow
-        Write-Host "    .\platform-tools\fastboot.exe reboot-bootloader" -ForegroundColor Yellow
-        Write-Host "    等设备重新出现后重跑本脚本（注意 GPT 已换，需从第 2 步继续，不要重复刷 partition）。" -ForegroundColor Yellow
+        Write-Host "    刷写中断。若设备掉到 9008(EDL)，先执行 edl w sbl1/rpm/tz/hyp/aboot + boot zeros.bin + edl reset，" -ForegroundColor Yellow
+        Write-Host "    回到 fastboot 后重跑本脚本（会自动识别新 GPT 并跳过 GPT 步骤）。" -ForegroundColor Yellow
         exit 1
     }
     if ($s.Args[1] -eq 'partition') {
         # 让新分区表生效后再继续
         Write-Host "重启到 bootloader 以加载新分区表 ..."
         try { Invoke-Fastboot -Arguments @('reboot-bootloader') } catch { }
-        $devs = Wait-Fastboot -TimeoutSeconds 40
+        $devs = Wait-Fastboot -TimeoutSeconds 8
         if ($devs.Count -eq 0) {
-            Write-Host "[X] reboot-bootloader 后 40 秒内未重新发现 fastboot 设备。" -ForegroundColor Red
-            exit 1
+            Write-Host "设备未回到 fastboot（换 GPT 后旧 SBL1 失效，会掉回 9008），改走 EDL 写入引导链 ..." -ForegroundColor Yellow
+            Enter-FastbootViaEdl
+        } else {
+            Write-Host "设备已重新连接: $($devs[0])"
         }
-        Write-Host "设备已重新连接: $($devs[0])"
     }
 }
 
