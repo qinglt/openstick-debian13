@@ -227,13 +227,23 @@ fastboot flash tz tz.mbn
 fastboot flash boot boot.bin
 fastboot flash rootfs rootfs.bin
 
-# 回写原机关键分区（文件名按你备份时的实际名字）
-for n in fsc fsg modem modemst1 modemst2 persist sec; do
-  fastboot flash ${n} ${n}.bin
+# 回写原机基带分区：新 GPT 里只有这 5 个分区带原机数据（fsc/fsg/modemst1/modemst2/sec）
+# 新 GPT 的 fsg/modemst1/modemst2 只有 1.5 MiB，2 MiB 的原备份要先截断，否则报 size too large
+fastboot flash fsc fsc.bin
+for n in fsg modemst1 modemst2; do
+  head -c 1572864 ${n}.bin > ${n}-1536k.bin
+  fastboot flash ${n} ${n}-1536k.bin
 done
+fastboot flash sec sec.bin
 
 fastboot reboot
 ```
+
+> 备份时一起导出的 `cdt.bin`、`devinfo.bin`、`orig_fw.bin` **不需要也不能回写**：
+> 新 GPT 只有 `fsc fsg modem modemst1 modemst2 persist sec hyp rpm sbl1 tz aboot boot rootfs` 14 个分区，
+> 原厂的 `cdt`（2 KiB 硬件配置表）和 `devinfo`（1 MiB 出厂信息）分区已不存在，新系统用 DTB 配置硬件；
+> `orig_fw.bin` 是整盘镜像，留作救砖底牌。新 GPT 的 `modem`（64 MiB）、`persist`（32 MiB）是空分区
+> （原厂表里没有，没有可回写的内容），WiFi 固件已内置在 rootfs 的 `/lib/firmware` 里。
 
 如果机器之前已经刷过 OpenStick（已带 lk1st 的 fastboot），直接从第 2 步的
 `fastboot devices` 开始即可。
