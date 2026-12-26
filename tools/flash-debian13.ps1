@@ -169,9 +169,27 @@ if ($devs.Count -gt 1) {
 }
 Write-Host "设备: $($devs[0])"
 
+# 探测设备当前是否已是新 GPT（modem 分区 64MiB 只存在于新表）。
+# 换 GPT 后旧 SBL1 不在新偏移上，reboot-bootloader 会掉回 9008(EDL)，
+# 必须先用 edl 把 sbl1/rpm/tz/hyp/aboot 写到新偏移再 reset 进 fastboot；
+# 这种“已换表”的情况下再次执行本脚本要跳过 GPT 步骤。
+function Test-NewGpt {
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $out = & $fastboot getvar partition-size:modem 2>&1
+    $ErrorActionPreference = $prevEap
+    $t = ($out | ForEach-Object { "$_" }) -join "`n"
+    return ($t -match 'partition-size:modem://s*0x4000000')
+}
+$gptReady = Test-NewGpt
+
 # ---------- 2. 确认 ----------
 Write-Step "即将执行的操作"
-Write-Host " 1) flash partition gpt_both0.bin   (替换分区表并清空原分区内容)"
+if ($gptReady) {
+    Write-Host " 0) 检测到设备已是新 GPT（modem 64MiB），跳过 GPT 替换" -ForegroundColor Yellow
+} else {
+    Write-Host " 1) flash partition gpt_both0.bin   (替换分区表并清空原分区内容)"
+}
 Write-Host " 2) flash aboot/hyp/rpm/sbl1/tz"
 Write-Host " 3) flash boot boot.bin"
 Write-Host " 4) flash rootfs rootfs.bin         (约 337 MiB，需要一两分钟)"
@@ -189,8 +207,11 @@ if (-not $Yes) {
 }
 
 # ---------- 3. 刷写 ----------
-$steps = @(
-    @{ Desc = '刷入 GPT (gpt_both0.bin)'; Args = @('flash', 'partition', 'gpt_both0.bin') },
+$steps = @()
+if (-not $gptReady) {
+    $steps += @{ Desc = '刷入 GPT (gpt_both0.bin)'; Args = @('flash', 'partition', 'gpt_both0.bin') }
+}
+$steps += @(
     @{ Desc = '刷入 aboot';              Args = @('flash', 'aboot', 'aboot.mbn') },
     @{ Desc = '刷入 hyp';                Args = @('flash', 'hyp', 'hyp.mbn') },
     @{ Desc = '刷入 rpm';                Args = @('flash', 'rpm', 'rpm.mbn') },
