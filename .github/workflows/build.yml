@@ -69,7 +69,25 @@ jobs:
 
       - name: Package zip for release
         run: |
-          (cd out && zip -j -q "../${IMAGE_NAME}.zip" ./*)
+          set -e
+          pkg=$(mktemp -d)
+          cp out/* "$pkg/"
+          cp tools/flash-debian13.ps1 "$pkg/"
+          # Windows 版 fastboot：只取 fastboot.exe 和两个依赖 DLL（adb.exe 等不需要）
+          curl -fsSL --retry 3 -o /tmp/platform-tools-win.zip \
+            https://dl.google.com/android/repository/platform-tools-latest-windows.zip
+          mkdir -p "$pkg/platform-tools"
+          unzip -j -o -q /tmp/platform-tools-win.zip \
+            'platform-tools/fastboot.exe' \
+            'platform-tools/AdbWinApi.dll' \
+            'platform-tools/AdbWinUsbApi.dll' \
+            -d "$pkg/platform-tools"
+          test -s "$pkg/platform-tools/fastboot.exe"
+          # 1 MiB 全零文件：Debian 下 edl w boot zeros.bin 破坏 boot 头，lk1st 才会进 fastboot
+          dd if=/dev/zero of="$pkg/zeros.bin" bs=1M count=1 status=none
+          test "$(stat -c%s "$pkg/zeros.bin")" = "1048576"
+          (cd "$pkg" && zip -r -q "${GITHUB_WORKSPACE}/${IMAGE_NAME}.zip" .)
+          unzip -l "${IMAGE_NAME}.zip"
           ls -lh "${IMAGE_NAME}.zip"
 
       - name: Publish GitHub Release
@@ -83,23 +101,24 @@ jobs:
             tag="${tag}-a${{ github.run_attempt }}"
           fi
           {
-            echo "OpenStick Debian ${{ inputs.release || 'trixie' }} 刷机包（MSM8916 / UFI001C）"
+            echo "OpenStick Debian ${{ inputs.release || 'trixie' }} 刷机包（MSM8916 / UFI001C / UFI003）"
             echo
             echo '```'
             cat out/SHA256SUMS.txt
             echo '```'
             echo
             echo "- 构建提交: \`${GITHUB_SHA}\`"
+            echo "- 包内附带：\`platform-tools/fastboot.exe\`（Windows 版 fastboot + 两个依赖 DLL）、\`zeros.bin\`（1 MiB 全零，Debian 下 \`edl w boot zeros.bin\` 破坏 boot 头以进入 fastboot）、\`flash-debian13.ps1\`（Windows 一键刷机脚本，解压后把自己的基带备份放进 \`backup\\\` 再运行）"
             if [ "${{ inputs.oc14 }}" = "true" ]; then
               echo "- **CPU 超频实验版（1.4 GHz）**：DTB 的 CPU OPP 表追加了 1.0944～1.4016 GHz 档位，复用 6.6 内核自带的 a53pll 静态表，未提高电压。属实验性选项，可能不稳定或开机挂死；异常时用 fastboot 重刷原版 \`boot.bin\` 即可回退。"
             fi
             echo "- 运行记录: [#${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})"
             echo "- 刷机步骤与注意事项见仓库 README：先做 EDL 全盘备份（尤其 fsc/fsg/modem/modemst1/modemst2/persist/sec），"
-            echo "  fastboot 刷入 gpt_both0.bin、aboot/hyp/rpm/sbl1/tz、boot.bin、rootfs.bin，首次登录后 \`passwd\` 改密并 \`sudo resize2fs\` 扩分区。"
+            echo "  fastboot 刷入 gpt_both0.bin、aboot/hyp/rpm/sbl1/tz、boot.bin、rootfs.bin；首次启动自动扩容 rootfs，首次登录后 \`passwd\` 改密即可。"
           } > release-notes.md
           gh release create "$tag" \
             --title "${IMAGE_NAME} (run #${{ github.run_number }})" \
             --notes-file release-notes.md \
             --target "$GITHUB_SHA" \
-            "${IMAGE_NAME}.zip" out/SHA256SUMS.txt out/*.bin
+            "${IMAGE_NAME}.zip" out/SHA256SUMS.txt out/*.bin out/*.mbn
           echo "Release: ${{ github.server_url }}/${{ github.repository }}/releases/tag/$tag" >> "$GITHUB_STEP_SUMMARY"

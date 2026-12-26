@@ -20,6 +20,7 @@
 | `scripts/patch-dtb.py` | 构建时修补内核设备树 DTB：删掉 4G 调制解调器独占的保留内存（+86 MiB），以及可选的 CPU 1.4 GHz 实验超频（追加 OPP 档位） |
 | `scripts/rootfs-growroot.sh` | 首次启动自动扩容 rootfs 的脚本（装进 rootfs 的 `/usr/sbin/openstick-growroot.sh`，由 `openstick-growroot.service` 调用） |
 | `firmware/` | 内置进 rootfs `/lib/firmware` 的固件：`wcnss.*` + `wlan/prima/WCNSS_qcom_wlan_nv.bin`（WiFi/热点）、`qcom/venus-1.8/venus.*`（视频硬解）、`regulatory.db`/`regulatory.db.p7s`（无线法规域，来自 Debian `wireless-regdb`） |
+| `tools/flash-debian13.ps1` | Windows 一键刷机脚本（打包时放进 Release zip）：刷 GPT/引导/boot/rootfs、回写 `backup\` 里的基带备份、reboot |
 | `docs/legacy-packages.md` | 对目录外两个旧刷机包（`../UFI001C`、`../ufi001c-debian超频版`）的分析与可复用点 |
 | `README.md` | 本说明 |
 
@@ -60,6 +61,9 @@
    | `boot.bin` | ext2 boot 分区（内核 6.6 + dtb + extlinux.conf） |
    | `rootfs.bin` | Debian 13 arm64 ext4 根文件系统（Android sparse 格式） |
    | `SHA256SUMS.txt` | 构建信息与校验和 |
+   | `zeros.bin` | 1 MiB 全零文件：Debian 下 `edl w boot zeros.bin` 破坏 boot 头，`lk1st` 才会进 fastboot |
+   | `platform-tools/fastboot.exe` | Windows 版 fastboot（Google platform-tools 最新版，连同 `AdbWinApi.dll`、`AdbWinUsbApi.dll`；不含 `adb.exe`） |
+   | `flash-debian13.ps1` | Windows 一键刷机脚本（脚本按自身目录找 `platform-tools\fastboot.exe`、镜像和 `backup\`） |
 
 ## 对上游做了什么（补丁说明）
 
@@ -185,9 +189,12 @@ done
 
 ```bash
 edl w aboot aboot.mbn
-edl e boot
+edl w boot zeros.bin     # 关键：edl e boot 只是 discard，实际清不掉 boot 头，设备不会进 fastboot
 edl reset
 ```
+
+> `zeros.bin` 在 Release zip 里（1 MiB 全零）。`edl e boot` 会打印 Erased 但实测无效，
+> 必须用 `zeros.bin` 覆盖 boot 头，`lk1st` 找不到系统才会回退到 fastboot。
 
 等几秒，确认进入 fastboot：
 
@@ -200,6 +207,15 @@ fastboot devices
 > 9008 模式则需要 `Qualcomm HS-USB QDLoader 9008` 驱动。
 
 ### 3. 刷入镜像（在解压后的产物目录里执行）
+
+**Windows 一键脚本**（zip 已自带 `platform-tools\fastboot.exe` 和 `flash-debian13.ps1`）：
+先把自己的基带备份放到 `backup\`（`fsc.bin` 1024 字节、`fsg.bin` / `modemst1.bin` / `modemst2.bin` 2 MiB、`sec.bin` 16384 字节），然后：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\flash-debian13.ps1
+```
+
+脚本会自动校验 SHA256、刷 GPT 后 `reboot-bootloader` 重连、刷引导/boot/rootfs、回写基带（备份大于新分区时自动截断到 1.5 MiB）、最后 reboot。也可以手动执行下面的命令：
 
 ```bash
 fastboot flash partition gpt_both0.bin
