@@ -66,14 +66,25 @@ function Write-Step([string]$msg) {
 
 function Invoke-Fastboot {
     param([Parameter(Mandatory)][string[]]$Arguments)
+    # 注意: 不能用全局 $ErrorActionPreference='Stop' 直接跑 native 命令，
+    # 否则 fastboot 往 stderr 打一行无害警告就会被 PowerShell 当成终止错误提前中断。
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
     $out = & $fastboot @Arguments 2>&1
     $code = $LASTEXITCODE
-    $text = ($out | Out-String)
+    $ErrorActionPreference = $prevEap
+    $text = ($out | ForEach-Object { "$_" }) -join "`n"
     # 进度行用 \r 刷新，统一压成可读文本
     $text = $text -replace "`r", "`n"
     $text = ($text -split "`n" | Where-Object { $_.Trim() -ne '' }) -join "`n"
     Write-Host $text
-    if ($code -ne 0 -or $text -match '(?im)^\s*(FAILED|fastboot: error|error:)') {
+    # 新版 fastboot(37.x) 执行 flash 前会探测设备的 super 分区(动态分区)；
+    # 本机没有 super 分区，会打印下面两行无害告警，不能当成刷写失败：
+    #   Fetching super (offset=0, size=100000)   FAILED (fetch:super:... remote: 'partition not found')
+    #   Failed to fetch first 1048576 bytes of super partition
+    $benign = '(?im)^\s*Fetching \S+ \(offset=.*FAILED \(fetch:.*\)\s*$|^\s*Failed to fetch first \d+ bytes of super partition\s*$'
+    $check = [regex]::Replace($text, $benign, '')
+    if ($code -ne 0 -or $check -match '(?im)\bFAILED\s*\(|^\s*(fastboot: error|error:)') {
         throw "fastboot $($Arguments -join ' ') 失败 (exit=$code)"
     }
 }
