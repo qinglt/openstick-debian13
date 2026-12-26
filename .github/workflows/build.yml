@@ -114,12 +114,24 @@ jobs:
               echo "- **CPU 超频实验版（1.4 GHz）**：DTB 的 CPU OPP 表追加了 1.0944～1.4016 GHz 档位，复用 6.6 内核自带的 a53pll 静态表，未提高电压。属实验性选项，可能不稳定或开机挂死；异常时用 fastboot 重刷原版 \`boot.bin\` 即可回退。"
             fi
             echo "- 运行记录: [#${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})"
-            echo "- 刷机步骤与注意事项见仓库 README：先做 EDL 全盘备份（尤其 fsc/fsg/modem/modemst1/modemst2/persist/sec），"
+            echo "- 刷机步骤与注意事项见仓库 README：先做 EDL 备份（尤其 fsc/fsg/modemst1/modemst2/sec），"
             echo "  fastboot 刷入 gpt_both0.bin、aboot/hyp/rpm/sbl1/tz、boot.bin、rootfs.bin；首次启动自动扩容 rootfs，首次登录后 \`passwd\` 改密即可。"
           } > release-notes.md
+          # GitHub 规则：target_commitish 不是默认分支 HEAD，且该提交相对默认分支改动过
+          # .github/workflows/ 下的文件时，创建 Release 需要 workflows:write 权限，
+          # 而 GITHUB_TOKEN 拿不到这个权限（返回 403 Resource not accessible by integration）。
+          # 构建期间默认分支若前进过（例如期间推了改 workflow 的提交），就退回不传 --target，
+          # 让 tag 落在默认分支 HEAD，避免发布步骤 403。
+          head_sha=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/${GITHUB_REF_NAME}" --jq .object.sha)
+          if [ "$head_sha" = "$GITHUB_SHA" ]; then
+            target_args=(--target "$GITHUB_SHA")
+          else
+            echo "::warning::默认分支已从 ${GITHUB_SHA} 前进到 ${head_sha}，release tag 将指向默认分支最新提交（否则 GITHUB_TOKEN 给旧提交打 tag 会被 403）"
+            target_args=()
+          fi
           gh release create "$tag" \
             --title "${IMAGE_NAME} (run #${{ github.run_number }})" \
             --notes-file release-notes.md \
-            --target "$GITHUB_SHA" \
+            "${target_args[@]}" \
             "${IMAGE_NAME}.zip" out/SHA256SUMS.txt out/*.bin out/*.mbn
           echo "Release: ${{ github.server_url }}/${{ github.repository }}/releases/tag/$tag" >> "$GITHUB_STEP_SUMMARY"
