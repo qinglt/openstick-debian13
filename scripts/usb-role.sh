@@ -8,7 +8,8 @@
 # 用法: usb-role.sh [host|gadget|auto|status]
 set -u
 
-ROLE_DIR=""
+ROLE_FILE=""
+ROLE_KIND=""
 
 ensure_debugfs() {
     if [ ! -d /sys/kernel/debug/usb ] && ! mountpoint -q /sys/kernel/debug 2>/dev/null; then
@@ -16,10 +17,21 @@ ensure_debugfs() {
     fi
 }
 
-find_role_dir() {
+# 优先 /sys/class/usb_role/*/role（新内核 usb_role 类，值 host/device），
+# 退而求其次 /sys/kernel/debug/usb/ci_hdrc.*/role（值 host/gadget）
+find_role_file() {
+    for d in /sys/class/usb_role/*; do
+        if [ -e "$d/role" ]; then
+            ROLE_FILE="$d/role"
+            ROLE_KIND="sysfs"
+            return 0
+        fi
+    done
+    ensure_debugfs
     for d in /sys/kernel/debug/usb/ci_hdrc.*; do
         if [ -e "$d/role" ]; then
-            ROLE_DIR="$d"
+            ROLE_FILE="$d/role"
+            ROLE_KIND="debugfs"
             return 0
         fi
     done
@@ -27,21 +39,32 @@ find_role_dir() {
 }
 
 set_role() {
-    ensure_debugfs
-    if ! find_role_dir; then
-        echo "usb-role: 找不到 ci_hdrc.*/role（debugfs 未挂载或内核不支持）" >&2
+    if ! find_role_file; then
+        echo "usb-role: 找不到 USB 角色切换接口（/sys/class/usb_role/*/role 与 debugfs 都没有）" >&2
         return 1
     fi
-    if ! echo "$1" > "$ROLE_DIR/role" 2>/dev/null; then
-        echo "usb-role: 写入 $ROLE_DIR/role 失败（需要 root）" >&2
+    case "$ROLE_KIND:$1" in
+        sysfs:host)     val=host ;;
+        sysfs:gadget)   val=device ;;
+        debugfs:host)   val=host ;;
+        debugfs:gadget) val=gadget ;;
+        *) echo "usb-role: 未知角色 $1" >&2; return 1 ;;
+    esac
+    if ! echo "$val" > "$ROLE_FILE" 2>/dev/null; then
+        echo "usb-role: 写入 $ROLE_FILE 失败（需要 root）" >&2
         return 1
     fi
-    echo "usb-role: $ROLE_DIR/role <- $1"
+    echo "usb-role: $ROLE_FILE <- $val"
 }
 
 get_role() {
-    find_role_dir || return 1
-    cat "$ROLE_DIR/role" 2>/dev/null
+    find_role_file || return 1
+    v=$(cat "$ROLE_FILE" 2>/dev/null)
+    case "$v" in
+        device|gadget) echo gadget ;;
+        host) echo host ;;
+        *) echo "$v" ;;
+    esac
 }
 
 # 列出 carrier=1 的 USB 网卡（排除 gadget 的 usb*、无线 wlan* 等）
