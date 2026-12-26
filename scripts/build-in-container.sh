@@ -235,6 +235,17 @@ EOF
 ln -sf /etc/systemd/system/openstick-growroot.service \
        "$ROOTFS/etc/systemd/system/multi-user.target.wants/openstick-growroot.service"
 
+# 5h) USB 角色自动切换（host 接 USB 网卡 / gadget RNDIS）：
+#     默认 auto：开机先试 host，15s 内无已连线 USB 网卡则切回 gadget；
+#     可在 /etc/default/openstick-usb-role 改 USB_ROLE=host|gadget|auto
+install -D -m 755 "$SCRIPT_DIR/usb-role.sh" "$ROOTFS/usr/local/sbin/usb-role.sh"
+install -D -m 644 "$SCRIPT_DIR/openstick-usb-role.service" \
+    "$ROOTFS/etc/systemd/system/openstick-usb-role.service"
+mkdir -p "$ROOTFS/etc/default"
+echo 'USB_ROLE=auto' > "$ROOTFS/etc/default/openstick-usb-role"
+ln -sf /etc/systemd/system/openstick-usb-role.service \
+       "$ROOTFS/etc/systemd/system/multi-user.target.wants/openstick-usb-role.service"
+
 # 重新打包 rootfs.tgz（后面的 build_images.sh 用的是它）
 tar cpzf rootfs.tgz --exclude="usr/bin/qemu-aarch64-static" -C rootfs .
 

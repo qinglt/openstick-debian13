@@ -1,0 +1,13 @@
+[Unit]
+Description=OpenStick USB role switch (host USB ethernet / gadget RNDIS)
+After=local-fs.target systemd-remount-fs.service NetworkManager.service
+Wants=local-fs.target
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/default/openstick-usb-role
+ExecStart=/usr/local/sbin/usb-role.sh ${USB_ROLE}
+Restart=no
+
+[Install]
+WantedBy=multi-user.target
