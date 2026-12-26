@@ -3,3 +3,4 @@
 *.py text eol=lf
 *.yml text eol=lf
 firmware/** binary
+*.bat text eol=crlf
